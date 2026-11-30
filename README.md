@@ -237,6 +237,8 @@ By default the wide screen shows the deck's own **clock**. To change it, drag th
 | Mode | What the screen shows |
 |---|---|
 | **Clock** (default) | the clock built into the device |
+| **Digital clock** | a large digital clock, as Ulanzi Studio offers it |
+| **Digital clock with date** / **with weekday** / **with date and weekday** | the same, with the date and/or weekday below |
 | **System monitor** | CPU, RAM and GPU gauges, fed by the plugin every 2 s |
 | **Off** | black |
 
@@ -244,6 +246,9 @@ The setting is global: it applies even when the action isn't on the wide screen.
 If you put any **other** action on key 13, the wide screen shows that action's
 icon instead, letterboxed so it isn't stretched. Either way, pressing the wide
 screen fires key 13.
+
+The digital clocks write the date and weekday in OpenDeck's language (English,
+German or Spanish; English otherwise).
 
 The system monitor gets CPU and RAM from the OS. GPU load comes from
 `nvidia-smi` on NVIDIA cards, or from `gpu_busy_percent` on Linux AMD cards. On

@@ -247,6 +247,8 @@ modo:
 | Modo | Qué muestra la pantalla |
 |---|---|
 | **Reloj** (por defecto) | el reloj integrado en el dispositivo |
+| **Reloj digital** | un reloj digital grande, como el que ofrece Ulanzi Studio |
+| **Reloj digital con fecha** / **con día de la semana** / **con fecha y día de la semana** | lo mismo, con la fecha y/o el día de la semana debajo |
 | **Monitor del sistema** | indicadores de CPU, RAM y GPU que el plugin actualiza cada 2 s |
 | **Apagada** | negro |
 
@@ -254,6 +256,9 @@ El ajuste es global: se aplica aunque la acción no esté en la pantalla ancha. 
 pones **cualquier otra** acción en la tecla 13, la pantalla ancha muestra su
 icono, con bandas negras para que no se deforme. En ambos casos, pulsar la
 pantalla ancha dispara la tecla 13.
+
+Los relojes digitales escriben la fecha y el día de la semana en el idioma de
+OpenDeck (inglés, alemán o español; si no, en inglés).
 
 El monitor del sistema obtiene CPU y RAM del sistema operativo. La carga de la
 GPU sale de `nvidia-smi` en tarjetas NVIDIA, o de `gpu_busy_percent` en tarjetas

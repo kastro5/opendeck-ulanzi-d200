@@ -113,6 +113,15 @@ BUNDLE_LAYOUT_ATTEMPTS = 200
 WINDOW_MODE_STATS = 0
 WINDOW_MODE_CLOCK = 1
 WINDOW_MODE_IMAGE = 2
+# Digital clock variants, as Ulanzi Studio sends them (IDs from USBPcap captures
+# in bitfocus/companion-surface-ulanzi-stream-controller). Each takes a suffix
+# after the 12H/24H marker; see _push_window_mode.
+WINDOW_MODE_DATE_TIME_WEEKDAY = 200
+WINDOW_MODE_TIME_WEEKDAY = 201
+WINDOW_MODE_TIME_DATE = 202
+WINDOW_MODE_TIME = 203
+DIGITAL_CLOCK_MODES = frozenset({WINDOW_MODE_DATE_TIME_WEEKDAY, WINDOW_MODE_TIME_WEEKDAY,
+                                 WINDOW_MODE_TIME_DATE, WINDOW_MODE_TIME})
 
 # What the wide screen shows when no other action occupies it. Stored in the
 # plugin's global settings and edited from the "Wide screen" property inspector.
@@ -122,6 +131,17 @@ WIDE_MODES = {
     "clock": WINDOW_MODE_CLOCK,   # the firmware's own clock
     "stats": WINDOW_MODE_STATS,   # the firmware's CPU/RAM/GPU gauges
     "off": WINDOW_MODE_IMAGE,     # image mode fed a black icon
+    "time": WINDOW_MODE_TIME,
+    "timedate": WINDOW_MODE_TIME_DATE,
+    "timeweekday": WINDOW_MODE_TIME_WEEKDAY,
+    "datetimeweekday": WINDOW_MODE_DATE_TIME_WEEKDAY,
+}
+# Date and weekday text for the digital clocks, which the firmware prints as
+# given. Picked by OpenDeck's UI language (-info), English otherwise.
+CLOCK_LOCALES = {
+    "en": ("%Y/%m/%d", ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")),
+    "de": ("%d.%m.%Y", ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")),
+    "es": ("%d/%m/%Y", ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")),
 }
 WIDE_DEFAULT = "clock"
 
@@ -682,7 +702,8 @@ class HidWorker(threading.Thread):
 # --------------------------------------------------------------------------- #
 
 class D200XPlugin:
-    def __init__(self, port: int, uuid: str, register_event: str):
+    def __init__(self, port: int, uuid: str, register_event: str, language: str = "en"):
+        self._clock_locale = CLOCK_LOCALES.get(language[:2].lower(), CLOCK_LOCALES["en"])
         self._port = port
         self._uuid = uuid
         self._register_event = register_event
@@ -744,6 +765,7 @@ class D200XPlugin:
                 # wrong layout never shows up first.
                 self._loop.call_later(SETTINGS_WAIT, self._start_hid)
                 clock = self._loop.create_task(self._clock_loop())
+                minute = self._loop.create_task(self._minute_loop())
 
                 async for message in ws:
                     try:
@@ -753,6 +775,7 @@ class D200XPlugin:
         finally:
             if clock is not None:
                 clock.cancel()
+                minute.cancel()
             self._hid.stop()
         logger.info("Websocket closed, exiting")
 
@@ -1049,7 +1072,18 @@ class D200XPlugin:
 
     def _push_window_mode(self, note: str = "") -> None:
         cpu, memory, gpu = self._stats_cache
-        payload = f"{self._window_mode}|{cpu}|{memory}|{time.strftime('%H:%M:%S')}|{gpu}"
+        now = time.localtime()
+        date_format, weekdays = self._clock_locale
+        date, weekday = time.strftime(date_format, now), weekdays[now.tm_wday]
+        suffix = {
+            WINDOW_MODE_DATE_TIME_WEEKDAY: f"{date} {weekday}",
+            WINDOW_MODE_TIME_WEEKDAY: weekday,
+            WINDOW_MODE_TIME_DATE: date,
+        }.get(self._window_mode, "")
+        # The 7-field form Ulanzi Studio sends: the digital clocks need the
+        # 12H/24H marker and their suffix; the older modes ignore both.
+        payload = (f"{self._window_mode}|{cpu}|{memory}|{time.strftime('%H:%M:%S', now)}|{gpu}"
+                   f"|24H|{suffix}")
         self._hid.submit("command", CMD_SET_SMALL_WINDOW, payload.encode("utf-8"))
         # Worth a line whenever the mode itself is at stake: a mode command that
         # never lands leaves the wide screen on a display nobody asked for, and
@@ -1069,6 +1103,16 @@ class D200XPlugin:
                 continue
             self._stats_cache = await asyncio.to_thread(self._stats.read)
             self._push_window_mode()
+
+    async def _minute_loop(self) -> None:
+        # Unlike the old clock (mode 1), the digital clocks don't run on their
+        # own: they show the time they were last sent and stay frozen there. So
+        # restate it at every minute boundary, where the digits change anyway
+        # and the repaint can't be seen as a blink.
+        while True:
+            await asyncio.sleep(60.05 - time.time() % 60)
+            if self._registered and self._window_mode in DIGITAL_CLOCK_MODES:
+                self._push_window_mode()
 
 
 # --------------------------------------------------------------------------- #
@@ -1110,7 +1154,11 @@ def main() -> int:
                        "deck; remove it from OpenDeck's Plugins tab and restart OpenDeck.", legacy)
 
     args = parse_args(sys.argv[1:])
-    plugin = D200XPlugin(args.port, args.uuid, args.register_event)
+    try:
+        language = str(json.loads(args.info).get("application", {}).get("language") or "en")
+    except (ValueError, AttributeError):
+        language = "en"
+    plugin = D200XPlugin(args.port, args.uuid, args.register_event, language)
     try:
         asyncio.run(plugin.run())
     except KeyboardInterrupt:
