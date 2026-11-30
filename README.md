@@ -249,6 +249,13 @@ The system monitor gets CPU and RAM from the OS. GPU load comes from
 `nvidia-smi` on NVIDIA cards, or from `gpu_busy_percent` on Linux AMD cards. On
 other GPUs the gauge reads 0.
 
+### Key border
+
+Pictures that fill their whole square run right into the edge of the key's
+screen. The **Wide screen** action's settings also have **Key border** (none,
+thin, medium, wide): a black border of 0, 4, 8 or 12 pixels around every key's
+picture, the wide screen excepted. It's global like the mode.
+
 ### Brightness
 
 OpenDeck's brightness setting and the **Device Brightness** action are passed straight to the deck.

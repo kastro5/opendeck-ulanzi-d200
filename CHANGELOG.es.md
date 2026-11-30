@@ -2,6 +2,14 @@
 
 # Registro de cambios
 
+## Sin publicar
+
+### Añadido
+
+- **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
+  tecla, en los ajustes de la acción Wide screen, para que las imágenes no
+  lleguen hasta el borde de la pantalla.
+
 ## 1.4.0 — 2026-11-06
 
 ### Cambiado
