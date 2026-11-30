@@ -2,6 +2,19 @@
 
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Background picture under the clock**: a `wide_background.png` in the
+  plugin's folder is drawn under the clock and gauges.
+- **Short-lived pictures on the wide screen from other programs**: a PNG
+  written to `d200x-wide-overlay.png` in the temp folder is shown for 2.5 s, for
+  example a dial's value while it's turned. See
+  [The wide screen](README.md#the-wide-screen).
+- **Idle file**: every key press and dial event touches `d200x-last-input` in
+  the temp folder, so other programs can tell how long the deck has been idle.
+
 ## 1.4.0 — 2026-11-06
 
 ### Changed

@@ -259,6 +259,27 @@ El monitor del sistema obtiene CPU y RAM del sistema operativo. La carga de la
 GPU sale de `nvidia-smi` en tarjetas NVIDIA, o de `gpu_busy_percent` en tarjetas
 AMD con Linux. Con otras GPU el indicador marca 0.
 
+**Imagen de fondo.** Pon una imagen llamada `wide_background.png` en la carpeta
+del plugin y reinicia OpenDeck: el reloj y los indicadores se dibujan encima.
+Sirve cualquier tamaño; se escala para cubrir la pantalla.
+
+**Imágenes de otros programas.** OpenDeck no da a un plugin ninguna forma de
+mostrar algo un momento en la pantalla ancha (la imagen propia de una ruleta
+nunca llega al deck), así que el plugin vigila un archivo. Escribe un PNG en
+`%TEMP%\d200x-wide-overlay.png` (Windows) o `$TMPDIR/d200x-wide-overlay.png`
+(Linux, normalmente `/tmp`), o en la ruta de `D200X_OVERLAY_FILE`, y se muestra
+en la pantalla ancha durante 2,5 s tras la última escritura; después vuelve el
+reloj. Una imagen cuadrada se centra sobre el fondo; una al menos 1,5 veces más
+ancha que alta llena la pantalla (dibújala a 458×196, el tamaño real del
+panel). Escribe a un nombre temporal y renómbralo, para que nunca se lea un
+archivo a medias. Otro plugin puede usarlo para mostrar el valor de una ruleta
+mientras se gira, o una lista corta.
+
+**Tiempo de inactividad.** Cada pulsación de tecla y cada evento de ruleta
+actualiza `%TEMP%\d200x-last-input` (o `D200X_ACTIVITY_FILE`), así que otros
+programas pueden saber cuánto tiempo lleva el deck sin tocarse, por ejemplo para
+volver a la página principal.
+
 ### Brillo
 
 El ajuste de brillo de OpenDeck y la acción **Device Brightness** se pasan

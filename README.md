@@ -249,6 +249,26 @@ The system monitor gets CPU and RAM from the OS. GPU load comes from
 `nvidia-smi` on NVIDIA cards, or from `gpu_busy_percent` on Linux AMD cards. On
 other GPUs the gauge reads 0.
 
+**Background picture.** Put a picture named `wide_background.png` in the
+plugin's folder and restart OpenDeck: the clock and gauges are drawn over it.
+Any size works; it's scaled to cover the screen.
+
+**Pictures from other programs.** OpenDeck gives a plugin no way to show
+something on the wide screen for a moment (a dial's own picture never reaches
+the deck), so the plugin watches a file instead. Write a PNG to
+`%TEMP%\d200x-wide-overlay.png` (Windows) or `$TMPDIR/d200x-wide-overlay.png`
+(Linux, usually `/tmp`), or to the path in `D200X_OVERLAY_FILE`, and it's shown
+on the wide screen for 2.5 s after the last write, then the clock comes back.
+A square picture is centred over the background; one at least 1.5 times as wide
+as tall fills the screen (draw it at 458×196, the panel's real size). Write to
+a temporary name and rename it, so a half-written file is never read. Another
+plugin can use this to show a dial's value while it's turned, or a short list.
+
+**Idle time.** Every key press and dial event touches
+`%TEMP%\d200x-last-input` (or `D200X_ACTIVITY_FILE`), so other programs can
+tell how long the deck has been left alone, for example to switch back to the
+main page.
+
 ### Brightness
 
 OpenDeck's brightness setting and the **Device Brightness** action are passed straight to the deck.

@@ -2,6 +2,20 @@
 
 # Registro de cambios
 
+## Sin publicar
+
+### Añadido
+
+- **Imagen de fondo bajo el reloj**: un `wide_background.png` en la carpeta del
+  plugin se dibuja bajo el reloj y los indicadores.
+- **Imágenes breves en la pantalla ancha desde otros programas**: un PNG
+  escrito en `d200x-wide-overlay.png` en la carpeta temporal se muestra durante
+  2,5 s, por ejemplo el valor de una ruleta mientras se gira. Ver
+  [La pantalla ancha](README.es.md#la-pantalla-ancha).
+- **Archivo de inactividad**: cada pulsación de tecla y cada evento de ruleta
+  actualiza `d200x-last-input` en la carpeta temporal, así que otros programas
+  pueden saber cuánto tiempo lleva el deck sin tocarse.
+
 ## 1.4.0 — 2026-11-06
 
 ### Cambiado
