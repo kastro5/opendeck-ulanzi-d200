@@ -266,9 +266,9 @@ OpenDeck's brightness setting and the **Device Brightness** action are passed st
   correctly with no plugin update.
 - **D200X side buttons get their own row** in the editor, at full size, rather
   than sitting beside the dials. This is the same OpenDeck layout limitation.
-- **Icons are re-sent as one bundle.** The firmware can't update a single key, so
-  every change re-sends all icons (see [How it works](#how-it-works)). A page with
-  many fast-changing keys updates at most every 1.5 s.
+- **Icons go out in bundles.** The firmware takes icons only as a ZIP bundle
+  (see [How it works](#how-it-works)), so the deck updates at most every 0.5 s,
+  however fast a key changes.
 - **Only one program can drive the deck.** Close Ulanzi Studio, and don't install
   a second D200 plugin such as `com.glmagalhaes.ulanzi.d200.sdPlugin`.
 
@@ -320,10 +320,15 @@ bundle** containing a `manifest.json` and every icon, sent in 1024-byte packets.
 So the plugin:
 
 1. scales each image to 196×196 and caches it;
-2. waits for bursts of updates to settle (0.35 s) and sends at most one bundle
-   every 1.5 s;
-3. pads the ZIP until no `0x00` or `0x7c` byte lands on a packet boundary, which
+2. collects the updates of 0.35 s into one bundle and sends at most one bundle
+   every 0.5 s (`D200X_MIN_INTERVAL` overrides it);
+3. puts only the keys whose icon changed into the bundle: a key named in the
+   bundle is repainted, one left out keeps its picture, so a live key doesn't
+   make the others blink;
+4. pads the ZIP until no `0x00` or `0x7c` byte lands on a packet boundary, which
    works around a firmware parsing bug.
+
+After a reconnect or firmware reset the next bundle carries every key again.
 
 While the firmware draws the wide screen itself (clock or system monitor), that
 cell is left out of the bundle, so it doesn't flicker on every update.

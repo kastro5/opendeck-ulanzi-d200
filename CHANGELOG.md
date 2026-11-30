@@ -2,6 +2,23 @@
 
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Only changed keys are sent.** A bundle now carries just the keys whose
+  icon changed; the others keep their picture. A live key (a timer, a meter)
+  no longer makes the whole deck blink.
+- **Updates every 0.5 s instead of 1.5 s.** With smaller bundles the firmware
+  keeps up: 0.5 s held for minutes of back-to-back bundles without a reset.
+  `D200X_MIN_INTERVAL` overrides it.
+
+### Fixed
+
+- **A key updated faster than 0.35 s froze the deck.** Each update restarted
+  the wait for quiet, so no bundle went out until it stopped. Updates are now
+  collected in fixed 0.35 s windows.
+
 ## 1.4.0 — 2026-11-06
 
 ### Changed

@@ -272,7 +272,11 @@ def legacy_plugins_installed() -> list[str]:
 # --------------------------------------------------------------------------- #
 
 FLUSH_DEBOUNCE = 0.35    # coalesce a burst of setImage events into one bundle
-MIN_BUNDLE_INTERVAL = 1.5  # never push ZIP bundles faster than this
+# Never push ZIP bundles faster than this. D200X_MIN_INTERVAL overrides it,
+# for measuring how far a given firmware can be pushed.
+# 0.5 s held for 2.5 min of 1- to 4-key bundles (~125 KiB) back to back without a
+# single firmware reset once bundles carry only the changed cells.
+MIN_BUNDLE_INTERVAL = float(os.environ.get("D200X_MIN_INTERVAL", "0.5"))
 CLOCK_INTERVAL = 2.0     # how often the CPU/RAM/GPU gauges are refreshed
 GPU_INTERVAL = 5.0       # GPU utilisation is the expensive one to sample
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
@@ -692,7 +696,12 @@ class D200XPlugin:
 
         self._icons: Dict[int, bytes] = {}
         self._blank = b""
-        self._sent_signature: Optional[str] = None
+        # What each cell is known to show, as the SHA-1 of the icon last sent to
+        # it. Only cells that differ go into the next bundle: a cell named in the
+        # manifest is repainted, so naming unchanged ones blinks the whole deck.
+        # Cleared whenever the device may have lost its picture (reconnect,
+        # firmware reset, model switch) so the next bundle is a full one.
+        self._sent_cells: Dict[int, bytes] = {}
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional[asyncio.Task] = None
         self._last_bundle = 0.0
@@ -789,8 +798,9 @@ class D200XPlugin:
         # A device that has just been powered up is showing its boot logo, and
         # one that was merely replugged is showing whatever it had before. Either
         # way we no longer know what is in the wide cell, so the next bundle has
-        # to repaint it.
+        # to repaint it. The same goes for every key, so forget what we sent.
         self._wide_blanked = False
+        self._sent_cells.clear()
 
         # OpenDeck bakes titles into the images it renders, so the firmware must
         # not draw labels of its own on top.
@@ -808,7 +818,6 @@ class D200XPlugin:
             # Re-arm the cached bundle rather than asking OpenDeck to re-render:
             # a rerender request on every firmware reset turns into a loop.
             logger.info("Restoring %d cached icons", len(self._icons))
-            self._sent_signature = None
             self._schedule_flush()
         else:
             await self._send({"event": "rerenderImages", "payload": self._model.id})
@@ -828,6 +837,7 @@ class D200XPlugin:
         self._model = model
         # The other model has its own profile, so nothing cached carries over.
         self._icons.clear()
+        self._sent_cells.clear()
         self._wide_contexts.clear()
         if registered:
             await self._register_device()
@@ -962,8 +972,11 @@ class D200XPlugin:
     # -- icon bundle flushing ----------------------------------------------- #
 
     def _schedule_flush(self) -> None:
+        # A fixed window, not a trailing debounce: restarting the timer on every
+        # event starves the deck completely while a plugin updates faster than
+        # FLUSH_DEBOUNCE (an animation, a countdown, a dial being turned).
         if self._flush_handle is not None:
-            self._flush_handle.cancel()
+            return
         self._flush_handle = self._loop.call_later(FLUSH_DEBOUNCE, self._start_flush)
 
     def _start_flush(self) -> None:
@@ -1003,19 +1016,28 @@ class D200XPlugin:
             omit = frozenset()
             icons[WIDE_KEY] = self._blank
 
-        signature = hashlib.sha1(
-            b"".join(hashlib.sha1(icons[i]).digest() for i in SCREEN_KEYS if i not in omit)
-            + repr(sorted(omit)).encode()
-        ).hexdigest()
-        if signature == self._sent_signature:
+        # While the firmware draws the wide cell, whatever we last sent there is
+        # gone from view; forget it so taking the cell back repaints it.
+        if WIDE_KEY in omit:
+            self._sent_cells.pop(WIDE_KEY, None)
+
+        # Delta bundle: a cell named in the manifest is repainted, a cell left out
+        # keeps its picture (the wide-screen omit above relies on the same rule).
+        # So only the cells whose icon actually changed go out, and a live key no
+        # longer makes every other key blink with it.
+        digests = {i: hashlib.sha1(icons[i]).digest() for i in SCREEN_KEYS if i not in omit}
+        changed = [i for i, d in digests.items() if self._sent_cells.get(i) != d]
+        if not changed:
             return
+        omit = frozenset(SCREEN_KEYS) - frozenset(changed)
 
         bundle = await asyncio.to_thread(build_bundle, icons, omit)
-        self._sent_signature = signature
+        for i in changed:
+            self._sent_cells[i] = digests[i]
         self._last_bundle = time.monotonic()
         self._hid.submit("bundle", bundle)
-        logger.info("Pushed icon bundle (%d icons, %.1f KiB%s)", len(self._icons), len(bundle) / 1024,
-                    "" if WIDE_KEY in omit else ", wide cell repainted")
+        logger.info("Pushed icon bundle (%d of %d cells, %.1f KiB%s)", len(changed), len(digests),
+                    len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted")
         if WIDE_KEY not in omit:
             # This bundle paints the wide cell, so its background stops being a
             # guess: black if that is what went out, an icon otherwise -- and an
