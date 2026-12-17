@@ -93,11 +93,13 @@ CHUNK_DATA = 1016  # payload bytes carried by the first packet
 HEADER = b"\x7c\x7c"
 
 CMD_SET_BUTTONS = 0x0001
+CMD_GET_BASE = 0x0003
 CMD_SET_SMALL_WINDOW = 0x0006
 CMD_SET_BRIGHTNESS = 0x000A
 CMD_SET_LABEL_STYLE = 0x000B
 CMD_IN_BUTTON = 0x0101
 CMD_IN_BUTTON_ALT = 0x0102
+CMD_IN_GET_BASE = 0x0303
 
 ICON_SIZE = 196          # native icon resolution of a single screen
 WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
@@ -284,6 +286,11 @@ HID_READ_TIMEOUT_MS = 100  # also the longest a queued write waits to go out
 KEEPALIVE_INTERVAL = 5.0
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
+# Both Windows and macOS HIDAPI expect the leading report ID byte on writes.
+NEEDS_REPORT_ID = IS_WINDOWS or IS_MACOS
+# psutil is the portable CPU/RAM source where /proc is unavailable.
+USES_PSUTIL = IS_WINDOWS or IS_MACOS
 
 logger = logging.getLogger("d200x")
 
@@ -306,11 +313,12 @@ def write_packet(dev, packet: bytes) -> None:
     """Write one 1024-byte output report.
 
     The device uses no report IDs. hidraw takes the report as-is, but the
-    Windows HID stack wants a leading report ID byte (0) -- without it hidapi
-    sends the 0x7c header as the ID and everything shifts by one byte. Reads
-    need no such care: Windows strips the ID before hidapi hands the report up.
+    Windows and macOS HID stacks want a leading report ID byte (0) -- without
+    it hidapi sends the 0x7c header as the ID and everything shifts by one byte.
+    On macOS, hidapi may also hand the leading zero back on input reports, so
+    parse_input() strips it when present.
     """
-    dev.write(b"\x00" + packet if IS_WINDOWS else packet)
+    dev.write(b"\x00" + packet if NEEDS_REPORT_ID else packet)
 
 
 def send_command(dev, command: int, payload: bytes) -> None:
@@ -331,9 +339,16 @@ def parse_input(data: bytes) -> Optional[Tuple[int, bool, Optional[int]]]:
     Returns ``(index, pressed, dial_event)`` where ``dial_event`` is None for
     normal keys and 0=release, 1=press, 2=turn left, 3=turn right for dials.
     """
+    if len(data) > 2 and data[0] == 0 and data[1:3] == HEADER:
+        data = data[1:]
     if len(data) < 12 or data[0:2] != HEADER:
         return None
     command = struct.unpack(">H", data[2:4])[0]
+    if command == CMD_IN_GET_BASE:
+        length = struct.unpack("<I", data[4:8])[0]
+        raw_json = data[8:8 + min(length, len(data) - 8)].rstrip(b"\x00")
+        logger.info("Deck GETBASE response: %s", raw_json.decode("utf-8", errors="replace"))
+        return None
     if command not in (CMD_IN_BUTTON, CMD_IN_BUTTON_ALT):
         return None
 
@@ -462,7 +477,7 @@ class SystemStats:
         return self._cpu(), self._memory(), self._gpu()
 
     def _cpu(self) -> int:
-        if IS_WINDOWS and psutil is not None:
+        if USES_PSUTIL and psutil is not None:
             # Like /proc/stat, the first call only sets the baseline.
             return max(0, min(100, round(psutil.cpu_percent(interval=None))))
         try:
@@ -486,7 +501,7 @@ class SystemStats:
         return max(0, min(100, round(100 * busy / total_delta)))
 
     def _memory(self) -> int:
-        if IS_WINDOWS and psutil is not None:
+        if USES_PSUTIL and psutil is not None:
             return max(0, min(100, round(psutil.virtual_memory().percent)))
         values: Dict[str, int] = {}
         try:
@@ -580,10 +595,19 @@ class HidWorker(threading.Thread):
             if not devices:
                 return False
             # Prefer the vendor interface; hidraw has always listed it first,
-            # Windows makes no such promise.
-            devices.sort(key=lambda d: d.get("interface_number") != VENDOR_INTERFACE)
+            # Windows makes no such promise, and macOS hidapi may report
+            # interface_number as -1. Exclude the keyboard-emulation interface
+            # (usage page 0x01, usage 0x06) when another collection exists.
+            candidates = [
+                d for d in devices
+                if not ((d.get("usage_page") or 0) == 0x01 and (d.get("usage") or 0) == 0x06)
+            ] or devices
+            candidates.sort(key=lambda d: (
+                d.get("interface_number") != VENDOR_INTERFACE,
+                (d.get("usage_page") or 0) < 0xFF00,
+            ))
             dev = hid.device()
-            dev.open_path(devices[0]["path"])
+            dev.open_path(candidates[0]["path"])
         except Exception as exc:
             logger.debug("Open failed: %s", exc)
             return False
@@ -591,6 +615,13 @@ class HidWorker(threading.Thread):
         self._dev = dev
         self._missing_since = None
         if not self._announced:
+            # Drop stale writes queued while the deck was disconnected so
+            # _on_device_connected() sends GETBASE and style commands first.
+            while True:
+                try:
+                    self._commands.get_nowait()
+                except queue.Empty:
+                    break
             self._announced = True
             logger.info("Deck connected")
             self._dispatch(self._on_connect)
@@ -792,6 +823,10 @@ class D200XPlugin:
         # to repaint it.
         self._wide_blanked = False
 
+        # Mirror Ulanzi Studio's initial GETBASE handshake so the firmware
+        # transitions immediately from standalone mode to host mode.
+        self._hid.submit("command", CMD_GET_BASE, b"")
+
         # OpenDeck bakes titles into the images it renders, so the firmware must
         # not draw labels of its own on top.
         self._hid.submit("command", CMD_SET_LABEL_STYLE, json.dumps({
@@ -951,6 +986,11 @@ class D200XPlugin:
             else:
                 return
         elif index in SCREEN_KEYS or index in TOUCHPOINT_KEYS[:self._model.touchpoints]:
+            if index == WIDE_KEY and pressed and self._window_mode == WINDOW_MODE_IMAGE:
+                # The firmware toggles its local small-window page on wide-key
+                # presses; re-assert image mode immediately so its built-in
+                # clock does not stay overlaid on a custom wide-screen image.
+                self._push_window_mode("wide key pressed")
             payload = {"event": "keyDown" if pressed else "keyUp",
                        "payload": {"device": self._model.id, "position": index}}
         else:
@@ -975,6 +1015,8 @@ class D200XPlugin:
             self._schedule_flush()
 
     async def _flush(self) -> None:
+        if not self._registered:
+            return
         wait = MIN_BUNDLE_INTERVAL - (time.monotonic() - self._last_bundle)
         if wait > 0:
             await asyncio.sleep(wait)
@@ -1093,12 +1135,12 @@ def main() -> int:
     )
 
     required = [("hidapi", hid), ("Pillow", Image), ("websockets", websockets)]
-    if IS_WINDOWS:
+    if USES_PSUTIL:
         required.append(("psutil", psutil))
     missing = [name for name, module in required if module is None]
     if missing:
         logger.error("Missing Python packages: %s", ", ".join(missing))
-        if IS_WINDOWS:
+        if IS_WINDOWS or IS_MACOS:
             logger.error("Install them with: pip install hidapi pillow websockets psutil")
         else:
             logger.error("Install them on the host, e.g. "

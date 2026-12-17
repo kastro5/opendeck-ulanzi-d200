@@ -21,9 +21,11 @@
 	],
 	"OS": [
 		{ "Platform": "linux" },
-		{ "Platform": "windows", "MinimumVersion": "10" }
+		{ "Platform": "windows", "MinimumVersion": "10" },
+		{ "Platform": "mac" }
 	],
 	"CodePathLin": "launch.sh",
 	"CodePathWin": "d200x_plugin.exe",
+	"CodePathMac": "launch.sh",
 	"DeviceNamespace": "ul"
 }

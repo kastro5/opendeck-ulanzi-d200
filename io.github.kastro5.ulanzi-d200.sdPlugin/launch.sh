@@ -20,7 +20,17 @@ BINARY="$SCRIPT_DIR/d200x_plugin-linux"
 if [ -x "$BINARY" ]; then
 	set -- "$BINARY" "$@"
 else
-	set -- python3 "$SCRIPT_DIR/d200x_plugin.py" "$@"
+	# On macOS, OpenDeck starts this script from a minimal PATH. Prefer the
+	# dedicated Homebrew Python virtualenv installed for this plugin.
+	PYTHON_BIN="${D200X_PYTHON:-$HOME/.local/share/opendeck-ulanzi-d200/venv/bin/python3}"
+	if [ ! -x "$PYTHON_BIN" ]; then
+		PYTHON_BIN="$(command -v python3 || true)"
+	fi
+	if [ -z "$PYTHON_BIN" ]; then
+		echo "No Python 3 interpreter found for the Ulanzi D200 plugin." >&2
+		exit 1
+	fi
+	set -- "$PYTHON_BIN" "$SCRIPT_DIR/d200x_plugin.py" "$@"
 fi
 
 if command -v flatpak-spawn >/dev/null 2>&1; then
