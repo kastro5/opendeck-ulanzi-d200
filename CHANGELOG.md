@@ -14,6 +14,11 @@
   the Wide screen action's settings, so pictures don't run into the screen's
   edge.
 
+### Security
+
+- **Pillow 13.0.0**, the image library in the release builds, which fixes known
+  security problems in 12.3.0.
+
 ## 1.4.0 — 2026-11-06
 
 ### Changed

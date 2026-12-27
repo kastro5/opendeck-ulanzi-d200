@@ -15,6 +15,11 @@
   tecla, en los ajustes de la acción Wide screen, para que las imágenes no
   lleguen hasta el borde de la pantalla.
 
+### Seguridad
+
+- **Pillow 13.0.0**, la biblioteca de imágenes de las versiones publicadas, que
+  corrige problemas de seguridad conocidos de la 12.3.0.
+
 ## 1.4.0 — 2026-11-06
 
 ### Cambiado
