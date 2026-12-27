@@ -20,7 +20,7 @@ use two-factor authentication, and never merge code you haven't read.
 1. **Read the diff**, workflows and scripts included. GitHub holds back the
    checks of first-time contributors until a maintainer approves them; read the
    diff before you do.
-2. **Wait for the checks.** They run the tests on Windows, Linux and macOS, but
+2. **Wait for the checks.** They run the tests on Windows and Linux, but
    without a deck.
 3. **Have it tried on a real deck** if it touches HID, images, the wide screen or
    settings. Say in the pull request which model and system it was tested on.
