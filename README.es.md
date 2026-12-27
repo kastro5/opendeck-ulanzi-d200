@@ -416,6 +416,9 @@ datos.
 | `requirements-build.txt` | dependencias de compilación fijadas, compartidas por `install.ps1` y la CI |
 | `scripts/package_release.py` | empaqueta el exe en los zips de cada modelo |
 | `.github/workflows/release.yml` | compila y publica las versiones |
+| `.github/workflows/checks.yml` | ejecuta las pruebas en cada pull request |
+| `tests/` | pruebas que no necesitan el dispositivo |
+| `MAINTAINING.md` | guía para revisar, probar y publicar (en inglés) |
 | `install.sh` | script de instalación para Linux |
 | `60-ulanzi-d200x.rules` | regla udev para Linux |
 | `CHANGELOG.es.md` | notas de versión |
@@ -427,8 +430,9 @@ Las versiones las compila GitHub Actions, no el PC de quien desarrolla:
 1. Sube `Version` en `io.github.kastro5.ulanzi-d200.sdPlugin/manifest.json` y añade una
    entrada `## <versión>` a `CHANGELOG.md` (y a `CHANGELOG.es.md`). La entrada
    en inglés se usa como notas de la versión.
-2. Haz commit, crea la etiqueta y súbela:
-   `git tag -a v1.2.3 -m "v1.2.3" && git push origin main v1.2.3`
+2. Intégralo en `main` con un pull request.
+3. Etiqueta el commit integrado y sube la etiqueta (solo puede hacerlo el dueño del repositorio):
+   `git switch main && git pull && git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3`
 
 El [workflow Release](.github/workflows/release.yml) compila el exe en Windows,
 comprueba que arranca, empaqueta los dos zips y publica la versión. Rechaza una

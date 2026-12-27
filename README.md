@@ -396,6 +396,9 @@ Input hardware indices: screens `0`–`13`, side buttons `15`/`16`, dials
 | `requirements-build.txt` | pinned build dependencies, shared by `install.ps1` and CI |
 | `scripts/package_release.py` | packages the exe into the per-model release zips |
 | `.github/workflows/release.yml` | builds and publishes releases |
+| `.github/workflows/checks.yml` | runs the tests on every pull request |
+| `tests/` | tests that need no deck |
+| `MAINTAINING.md` | guide to reviewing, testing and releasing |
 | `install.sh` | Linux install script |
 | `60-ulanzi-d200x.rules` | Linux udev rule |
 | `CHANGELOG.md` | release notes |
@@ -407,8 +410,9 @@ Releases are built by GitHub Actions, not on a developer's PC:
 1. Bump `Version` in `io.github.kastro5.ulanzi-d200.sdPlugin/manifest.json`, and add a
    `## <version>` entry to `CHANGELOG.md` (and `CHANGELOG.es.md`). The English
    entry becomes the release notes.
-2. Commit, then tag and push:
-   `git tag -a v1.2.3 -m "v1.2.3" && git push origin main v1.2.3`
+2. Merge that into `main` with a pull request.
+3. Tag the merged commit and push the tag (only the repository owner can):
+   `git switch main && git pull && git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3`
 
 The [Release workflow](.github/workflows/release.yml) builds the exe on
 Windows, checks that it starts, packages both zips, and publishes the release.

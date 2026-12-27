@@ -24,7 +24,9 @@ Remote: `git@github.com:edubox/opendeck-ulanzi-d200x.git`, branch `main`.
 ├── README.md / README.es.md          kept 1:1, English + Spain Spanish
 ├── CHANGELOG.md / CHANGELOG.es.md    same pairing
 ├── CLAUDE.md                         project memory; AGENTS.md is a symlink to it so opencode loads the same source
+├── MAINTAINING.md                    reviewing, testing and releasing; English only
 ├── install.sh                        copies into the running OpenDeck's plugin dir
+├── tests/                            no deck needed: python -m unittest discover -s tests -v
 ├── 60-ulanzi-d200x.rules             single udev rule, uaccess
 └── io.github.kastro5.ulanzi-d200.sdPlugin/
     ├── manifest.json                 DeviceNamespace "ul", one action
