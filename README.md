@@ -237,6 +237,8 @@ By default the wide screen shows the deck's own **clock**. To change it, drag th
 | Mode | What the screen shows |
 |---|---|
 | **Clock** (default) | the clock built into the device |
+| **Digital clock** | a large digital clock, as Ulanzi Studio offers it |
+| **Digital clock with date** / **with weekday** / **with date and weekday** | the same, with the date and/or weekday below |
 | **System monitor** | CPU, RAM and GPU gauges, fed by the plugin every 2 s |
 | **Off** | black |
 
@@ -245,9 +247,19 @@ If you put any **other** action on key 13, the wide screen shows that action's
 icon instead, letterboxed so it isn't stretched. Either way, pressing the wide
 screen fires key 13.
 
+The digital clocks write the date and weekday in OpenDeck's language (English,
+German or Spanish; English otherwise).
+
 The system monitor gets CPU and RAM from the OS. GPU load comes from
 `nvidia-smi` on NVIDIA cards, or from `gpu_busy_percent` on Linux AMD cards. On
 other GPUs the gauge reads 0.
+
+### Key border
+
+Pictures that fill their whole square run right into the edge of the key's
+screen. The **Wide screen** action's settings also have **Key border** (none,
+thin, medium, wide): a black border of 0, 4, 8 or 12 pixels around every key's
+picture, the wide screen excepted. It's global like the mode.
 
 ### Brightness
 
@@ -384,6 +396,9 @@ Input hardware indices: screens `0`–`13`, side buttons `15`/`16`, dials
 | `requirements-build.txt` | pinned build dependencies, shared by `install.ps1` and CI |
 | `scripts/package_release.py` | packages the exe into the per-model release zips |
 | `.github/workflows/release.yml` | builds and publishes releases |
+| `.github/workflows/checks.yml` | runs the tests on every pull request |
+| `tests/` | tests that need no deck |
+| `MAINTAINING.md` | guide to reviewing, testing and releasing |
 | `install.sh` | Linux install script |
 | `60-ulanzi-d200x.rules` | Linux udev rule |
 | `CHANGELOG.md` | release notes |
@@ -395,8 +410,9 @@ Releases are built by GitHub Actions, not on a developer's PC:
 1. Bump `Version` in `io.github.kastro5.ulanzi-d200.sdPlugin/manifest.json`, and add a
    `## <version>` entry to `CHANGELOG.md` (and `CHANGELOG.es.md`). The English
    entry becomes the release notes.
-2. Commit, then tag and push:
-   `git tag -a v1.2.3 -m "v1.2.3" && git push origin main v1.2.3`
+2. Merge that into `main` with a pull request.
+3. Tag the merged commit and push the tag (only the repository owner can):
+   `git switch main && git pull && git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3`
 
 The [Release workflow](.github/workflows/release.yml) builds the exe on
 Windows, checks that it starts, packages both zips, and publishes the release.
