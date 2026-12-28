@@ -6,6 +6,10 @@
 
 ### Añadido
 
+- **Soporte para macOS**: se ejecuta mediante `launch.sh` con un entorno virtual
+  de Python propio (`$HOME/.local/share/opendeck-ulanzi-d200/venv`, configurable
+  con `D200X_PYTHON`), con manejo del byte de report ID en macOS, selección de la
+  interfaz HID del fabricante y estadísticas de CPU/RAM vía `psutil`.
 - **Relojes digitales en la pantalla ancha**: *Reloj digital*, *con fecha*,
   *con día de la semana* y *con fecha y día de la semana*, los modos que ofrece
   Ulanzi Studio. La fecha y el día siguen el idioma de OpenDeck (inglés, alemán,
@@ -14,6 +18,16 @@
 - **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
   tecla, en los ajustes de la acción Wide screen, para que las imágenes no
   lleguen hasta el borde de la pantalla.
+
+### Corregido
+
+- **Saludo inicial (`GETBASE`) y cola de reconexión**: envía `GETBASE` al
+  conectar para que el firmware salga al instante del modo autónomo, vacía las
+  escrituras acumuladas mientras el deck estuvo desconectado y registra la
+  versión del firmware.
+- **Modo imagen de la pantalla ancha al pulsar**: vuelve a fijar el modo imagen
+  al pulsar la tecla 13 para que el reloj integrado del firmware no quede
+  superpuesto sobre imágenes personalizadas.
 
 ### Seguridad
 

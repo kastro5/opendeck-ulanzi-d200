@@ -371,7 +371,19 @@ def parse_input(data: bytes) -> Optional[Tuple[int, bool, Optional[int]]]:
     if command == CMD_IN_GET_BASE:
         length = struct.unpack("<I", data[4:8])[0]
         raw_json = data[8:8 + min(length, len(data) - 8)].rstrip(b"\x00")
-        logger.info("Deck GETBASE response: %s", raw_json.decode("utf-8", errors="replace"))
+        version = None
+        try:
+            payload = json.loads(raw_json.decode("utf-8", errors="replace"))
+            if isinstance(payload, dict):
+                raw_version = payload.get("Dversion") or payload.get("version")
+                if isinstance(raw_version, str) and raw_version.strip():
+                    version = raw_version.strip()
+        except ValueError:
+            pass
+        if version:
+            logger.info("Deck firmware: %s", version)
+        else:
+            logger.debug("Deck GETBASE response without firmware version")
         return None
     if command not in (CMD_IN_BUTTON, CMD_IN_BUTTON_ALT):
         return None

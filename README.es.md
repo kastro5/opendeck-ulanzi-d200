@@ -4,7 +4,7 @@
 
 Usa un controlador **Ulanzi D200X** o **D200H** con
 [OpenDeck](https://github.com/nekename/OpenDeck), el software libre y gratuito
-para Stream Deck, en **Windows** o **Linux**.
+para Stream Deck, en **Windows**, **Linux** o **macOS**.
 
 Es un *plugin de dispositivo*: hace que el deck de Ulanzi aparezca en OpenDeck
 como cualquier Stream Deck, así que puedes poner cualquier acción de OpenDeck,
@@ -21,6 +21,7 @@ necesitas Ulanzi Studio.
 - [Hardware soportado](#hardware-soportado)
 - [Instalación en Windows](#instalación-en-windows)
 - [Instalación en Linux](#instalación-en-linux)
+- [Instalación en macOS](#instalación-en-macos)
 - [Elegir el modelo](#elegir-el-modelo)
 - [Usar el deck en OpenDeck](#usar-el-deck-en-opendeck)
 - [Limitaciones conocidas](#limitaciones-conocidas)
@@ -33,7 +34,7 @@ necesitas Ulanzi Studio.
 | Modelo | Pantallas | Ruletas | Botones laterales | Estado |
 |---|---|---|---|---|
 | **D200X** | 13 teclas + 1 pantalla ancha | 3 (giro + pulsación) | 2 | soportado (original, Linux) |
-| **D200H** (deck dock) | 13 teclas + 1 pantalla ancha | — | — | soportado, probado en Windows 11 |
+| **D200H** (deck dock) | 13 teclas + 1 pantalla ancha | — | — | soportado, probado en Windows 11 y macOS |
 
 Los dos modelos usan el mismo ID USB (`2207:0019`) y el mismo protocolo. No se
 pueden distinguir por USB, así que tienes que decirle al plugin cuál tienes (ver
@@ -43,7 +44,7 @@ pueden distinguir por USB, así que tienes que decirle al plugin cuál tienes (v
 |---|---|
 | Windows 10 / 11 | soportado (este fork) |
 | Linux (OpenDeck nativo o Flatpak) | soportado (original) |
-| macOS | sin probar |
+| macOS | soportado (entorno virtual de Python) |
 
 ## Instalación en Windows
 
@@ -191,6 +192,37 @@ escribible y te avisa si no lo es.
 El zip de la versión ya trae el modelo elegido. Con `install.sh`, elígelo desde OpenDeck,
 como se explica a continuación.
 
+## Instalación en macOS
+
+En macOS el plugin de Python se ejecuta mediante `launch.sh` (todavía no hay un
+binario autónomo para macOS).
+
+1. **Cierra Ulanzi Studio** y desactiva su arranque automático para que no
+   compita con OpenDeck por el deck.
+2. Instala [OpenDeck](https://github.com/nekename/OpenDeck/releases) y ábrelo
+   una vez.
+3. Crea un entorno virtual de Python 3 para el plugin e instala sus
+   dependencias:
+
+   ```sh
+   python3 -m venv "$HOME/.local/share/opendeck-ulanzi-d200/venv"
+   "$HOME/.local/share/opendeck-ulanzi-d200/venv/bin/pip" install hidapi pillow websockets psutil
+   ```
+
+   OpenDeck arranca los plugins gráficos con un `PATH` mínimo, así que
+   `launch.sh` busca automáticamente
+   `$HOME/.local/share/opendeck-ulanzi-d200/venv/bin/python3` (puedes cambiarlo
+   con la variable de entorno `D200X_PYTHON`).
+4. De la [última versión](https://github.com/kastro5/opendeck-ulanzi-d200/releases/latest),
+   descarga el zip de tu modelo (o clona este repositorio) y coloca
+   `io.github.kastro5.ulanzi-d200.sdPlugin` en
+   `~/Library/Application Support/opendeck/plugins/`.
+5. Cierra OpenDeck y vuelve a abrirlo.
+
+No hace falta ningún driver. Si instalaste desde el código fuente en vez de un
+zip de versión específico de tu modelo, elige el modelo en OpenDeck (ver
+[Elegir el modelo](#elegir-el-modelo)).
+
 ## Elegir el modelo
 
 El plugin necesita saber si controla una D200X (con ruletas y botones laterales)
@@ -310,7 +342,8 @@ directamente al deck.
   vuelve a enchufar el deck.
 - Comprueba que el plugin esté en la carpeta de plugins de OpenDeck
   (`%APPDATA%\opendeck\plugins` en Windows, `~/.config/opendeck/plugins` en
-  Linux) y que hayas reiniciado OpenDeck tras instalarlo.
+  Linux, `~/Library/Application Support/opendeck/plugins` en macOS) y que hayas
+  reiniciado OpenDeck tras instalarlo.
 
 **La cuadrícula está vacía tras cambiar el modelo.** Reinicia OpenDeck. Su
 editor no sigue a un dispositivo que se cambia mientras está abierto.
@@ -331,6 +364,7 @@ Ver [La pantalla ancha](#la-pantalla-ancha).
 | Windows | `%LOCALAPPDATA%\opendeck\logs\plugins\io.github.kastro5.ulanzi-d200.sdPlugin.log` |
 | Linux (nativo) | `~/.local/share/opendeck/logs/plugins/io.github.kastro5.ulanzi-d200.sdPlugin.log` |
 | Linux (Flatpak) | `~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/io.github.kastro5.ulanzi-d200.sdPlugin.log` |
+| macOS | `~/Library/Logs/opendeck/plugins/io.github.kastro5.ulanzi-d200.sdPlugin.log` |
 
 Define la variable de entorno `D200X_DEBUG=1` antes de abrir OpenDeck para
 obtener logs detallados.

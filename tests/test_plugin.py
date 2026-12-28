@@ -59,9 +59,42 @@ class Protocol(unittest.TestCase):
     def test_input_reports(self):
         self.assertEqual(plugin.parse_input(report(3, 1, 1)), (3, True, None))
         self.assertEqual(plugin.parse_input(report(3, 1, 0)), (3, False, None))
+        self.assertEqual(plugin.parse_input(b"\x00" + report(3, 1, 1)), (3, True, None))
         self.assertEqual(plugin.parse_input(report(17, 2, 3)), (17, False, 3))
         self.assertIsNone(plugin.parse_input(b""))
         self.assertIsNone(plugin.parse_input(report(3, 1, 1, command=0x0999)))
+
+    def test_getbase_logs_only_firmware_version(self):
+        body = json.dumps({
+            "Dversion": "2.0.3",
+            "SerialNumber": "SECRET-SERIAL-1234",
+            "error": "0",
+        }).encode("utf-8")
+        pkt = (
+            plugin.HEADER
+            + struct.pack(">H", plugin.CMD_IN_GET_BASE)
+            + struct.pack("<I", len(body))
+            + body
+        ).ljust(plugin.PACKET_SIZE, b"\x00")
+
+        for raw in (pkt, b"\x00" + pkt):
+            with self.assertLogs(plugin.logger, level="INFO") as captured:
+                self.assertIsNone(plugin.parse_input(raw))
+            joined = "\n".join(captured.output)
+            self.assertIn("2.0.3", joined)
+            self.assertNotIn("SECRET-SERIAL-1234", joined)
+            self.assertNotIn("SerialNumber", joined)
+
+        bad_body = b"not-json-SECRET-999"
+        bad_pkt = (
+            plugin.HEADER
+            + struct.pack(">H", plugin.CMD_IN_GET_BASE)
+            + struct.pack("<I", len(bad_body))
+            + bad_body
+        ).ljust(plugin.PACKET_SIZE, b"\x00")
+        with self.assertLogs(plugin.logger, level="DEBUG") as captured:
+            self.assertIsNone(plugin.parse_input(bad_pkt))
+        self.assertNotIn("SECRET-999", "\n".join(captured.output))
 
 
 class Images(unittest.TestCase):

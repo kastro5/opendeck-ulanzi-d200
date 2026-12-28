@@ -4,7 +4,7 @@
 
 Use a **Ulanzi D200X** or **D200H** stream controller with
 [OpenDeck](https://github.com/nekename/OpenDeck), the free, open-source Stream
-Deck software, on **Windows** or **Linux**.
+Deck software, on **Windows**, **Linux** or **macOS**.
 
 This is a *device plugin*: it makes the Ulanzi deck show up in OpenDeck like any
 Stream Deck, so you can drop any OpenDeck action, from any plugin, onto its keys,
@@ -20,6 +20,7 @@ dials and side buttons. You don't need Ulanzi Studio.
 - [Supported hardware](#supported-hardware)
 - [Install on Windows](#install-on-windows)
 - [Install on Linux](#install-on-linux)
+- [Install on macOS](#install-on-macos)
 - [Choosing the model](#choosing-the-model)
 - [Using the deck in OpenDeck](#using-the-deck-in-opendeck)
 - [Known limitations](#known-limitations)
@@ -32,7 +33,7 @@ dials and side buttons. You don't need Ulanzi Studio.
 | Model | Screens | Dials | Side buttons | Status |
 |---|---|---|---|---|
 | **D200X** | 13 keys + 1 wide screen | 3 (turn + press) | 2 | supported (upstream, Linux) |
-| **D200H** (deck dock) | 13 keys + 1 wide screen | — | — | supported, tested on Windows 11 |
+| **D200H** (deck dock) | 13 keys + 1 wide screen | — | — | supported, tested on Windows 11 and macOS |
 
 Both models use the same USB ID (`2207:0019`) and the same protocol. They can't
 be told apart over USB, so you tell the plugin which one you have (see
@@ -42,7 +43,7 @@ be told apart over USB, so you tell the plugin which one you have (see
 |---|---|
 | Windows 10 / 11 | supported (this fork) |
 | Linux (native or Flatpak OpenDeck) | supported (upstream) |
-| macOS | untested |
+| macOS | supported (Python virtualenv) |
 
 ## Install on Windows
 
@@ -185,6 +186,35 @@ systemd-logind, add `GROUP="input"` to the rule and join that group.
 The release zip already has the model set. With `install.sh`, choose it from OpenDeck, as
 described below.
 
+## Install on macOS
+
+macOS runs the Python plugin through `launch.sh` (there is no standalone macOS
+binary yet).
+
+1. **Quit Ulanzi Studio** and disable its autostart so it doesn't compete with
+   OpenDeck for the deck.
+2. Install [OpenDeck](https://github.com/nekename/OpenDeck/releases) and start
+   it once.
+3. Create a Python 3 virtualenv for the plugin and install its dependencies:
+
+   ```sh
+   python3 -m venv "$HOME/.local/share/opendeck-ulanzi-d200/venv"
+   "$HOME/.local/share/opendeck-ulanzi-d200/venv/bin/pip" install hidapi pillow websockets psutil
+   ```
+
+   OpenDeck launches GUI plugins with a minimal `PATH`, so `launch.sh` looks for
+   `$HOME/.local/share/opendeck-ulanzi-d200/venv/bin/python3` automatically
+   (you can override this with the `D200X_PYTHON` environment variable).
+4. From the [latest release](https://github.com/kastro5/opendeck-ulanzi-d200/releases/latest),
+   download the zip for your model (or clone this repository) and place
+   `io.github.kastro5.ulanzi-d200.sdPlugin` in
+   `~/Library/Application Support/opendeck/plugins/`.
+5. Quit OpenDeck and start it again.
+
+No driver is needed. If you installed from a source checkout rather than a
+model-specific release zip, choose your model inside OpenDeck (see
+[Choosing the model](#choosing-the-model)).
+
 ## Choosing the model
 
 The plugin needs to know whether it's driving a D200X (dials and side buttons)
@@ -293,8 +323,9 @@ OpenDeck's brightness setting and the **Device Brightness** action are passed st
 - *Linux:* this is almost always the udev rule. Install it, then unplug and
   replug the deck.
 - Make sure the plugin is in OpenDeck's plugins folder (`%APPDATA%\opendeck\plugins`
-  on Windows, `~/.config/opendeck/plugins` on Linux) and that OpenDeck was
-  restarted after installing.
+  on Windows, `~/.config/opendeck/plugins` on Linux,
+  `~/Library/Application Support/opendeck/plugins` on macOS) and that OpenDeck
+  was restarted after installing.
 
 **The grid is empty after changing the model.** Restart OpenDeck. Its editor
 doesn't follow a device that is swapped while it is running.
@@ -315,6 +346,7 @@ there but the deck doesn't update, another program is talking to the deck.
 | Windows | `%LOCALAPPDATA%\opendeck\logs\plugins\io.github.kastro5.ulanzi-d200.sdPlugin.log` |
 | Linux (native) | `~/.local/share/opendeck/logs/plugins/io.github.kastro5.ulanzi-d200.sdPlugin.log` |
 | Linux (Flatpak) | `~/.var/app/me.amankhanna.opendeck/data/opendeck/logs/plugins/io.github.kastro5.ulanzi-d200.sdPlugin.log` |
+| macOS | `~/Library/Logs/opendeck/plugins/io.github.kastro5.ulanzi-d200.sdPlugin.log` |
 
 Set the environment variable `D200X_DEBUG=1` before starting OpenDeck for verbose
 logs.
