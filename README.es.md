@@ -296,6 +296,11 @@ El monitor del sistema obtiene CPU y RAM del sistema operativo. La carga de la
 GPU sale de `nvidia-smi` en tarjetas NVIDIA, o de `gpu_busy_percent` en tarjetas
 AMD con Linux. Con otras GPU el indicador marca 0.
 
+**Imagen de fondo.** Pon una imagen llamada `wide_background.png` en la carpeta
+del plugin y reinicia OpenDeck: los relojes y los indicadores se dibujan encima.
+Sirve cualquier tamaño; se escala y recorta para cubrir la pantalla (458×196).
+Guarda una copia en otro sitio, porque reinstalar el plugin reemplaza su carpeta.
+
 ### Borde de las teclas
 
 Las imágenes que llenan todo su cuadrado llegan justo hasta el borde de la
@@ -303,6 +308,16 @@ pantalla de la tecla. Los ajustes de la acción **Wide screen** tienen también
 **Borde de las teclas** (ninguno, fino, medio, ancho): un borde negro de 0, 4, 8
 o 12 píxeles alrededor de la imagen de cada tecla, salvo la pantalla ancha. Es
 global, como el modo.
+
+### Ignorar pulsaciones dobles
+
+Es fácil pulsar dos veces una tecla que abre otra página, porque el deck muestra
+la página nueva solo tras un momento; la segunda pulsación dispara lo que la
+página nueva tiene en el mismo sitio. **Ignorar pulsaciones dobles**, en los
+ajustes de la acción **Wide screen**, descarta una segunda pulsación de la misma
+tecla en menos de 0,4, 0,8 o 1,2 s. Está desactivado por defecto, porque también
+descarta pulsaciones rápidas intencionadas, como volumen o deshacer, y es global,
+como el modo.
 
 ### Brillo
 
@@ -324,10 +339,9 @@ directamente al deck.
 - **Los botones laterales de la D200X tienen su propia fila** en el editor, a
   tamaño completo, en vez de ir junto a las ruletas. Es la misma limitación de
   diseño de OpenDeck.
-- **Los iconos se envían en un único paquete.** El firmware no puede actualizar
-  una sola tecla, así que cada cambio reenvía todos los iconos (ver
-  [Cómo funciona](#cómo-funciona)). Una página con muchas teclas que cambian
-  rápido se actualiza como mucho cada 1,5 s.
+- **Los iconos se envían en paquetes.** El firmware solo acepta iconos en un
+  paquete ZIP (ver [Cómo funciona](#cómo-funciona)), así que el deck se
+  actualiza como mucho cada 0,5 s, por rápido que cambie una tecla.
 - **Solo un programa puede controlar el deck.** Cierra Ulanzi Studio y no
   instales un segundo plugin de D200, como `com.glmagalhaes.ulanzi.d200.sdPlugin`.
 
@@ -382,10 +396,17 @@ ZIP** con un `manifest.json` y todos los iconos, enviado en paquetes de 1024
 bytes. Así que el plugin:
 
 1. escala cada imagen a 196×196 y la guarda en caché;
-2. espera a que se calmen las ráfagas de cambios (0,35 s) y envía como mucho un
-   paquete cada 1,5 s;
-3. rellena el ZIP hasta que ningún byte `0x00` o `0x7c` caiga en el límite de un
+2. junta los cambios de 0,35 s en un solo paquete y envía como mucho un paquete
+   cada 0,5 s (`D200X_MIN_INTERVAL` lo cambia);
+3. mete en el paquete solo las teclas cuyo icono ha cambiado: una tecla nombrada
+   en el paquete se redibuja y una que se queda fuera conserva su imagen, así que
+   una tecla en vivo no hace parpadear a las demás;
+4. rellena el ZIP hasta que ningún byte `0x00` o `0x7c` caiga en el límite de un
    paquete, para esquivar un fallo de lectura del firmware.
+
+Tras una reconexión o un reinicio del firmware se vuelven a enviar todas las
+teclas. Si el deck sigue reiniciándose, esos paquetes completos se espacian, de
+10 s hasta 5 min.
 
 Mientras el firmware dibuja él mismo la pantalla ancha (reloj o monitor), esa
 celda se deja fuera del paquete para que no parpadee en cada actualización.

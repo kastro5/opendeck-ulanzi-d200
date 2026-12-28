@@ -4,15 +4,18 @@ They cover what the firmware and OpenDeck are strict about. How the deck really
 behaves (blinking, resets, the wide screen) still has to be seen on one.
 """
 
+import asyncio
 import io
 import json
 import re
 import struct
 import subprocess
 import sys
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -120,6 +123,155 @@ class Images(unittest.TestCase):
         # The firmware mis-parses a bundle with either byte on a packet boundary.
         boundaries = data[plugin.CHUNK_DATA::plugin.PACKET_SIZE]
         self.assertFalse(set(boundaries) & {0x00, 0x7C})
+
+
+class FakeDeck:
+    """Fails the first ``failures`` writes and records the rest."""
+
+    def __init__(self, failures=0):
+        self.failures, self.sent = failures, []
+
+    def write(self, data):
+        if self.failures:
+            self.failures -= 1
+            raise OSError("gone")
+        self.sent.append(bytes(data)[-plugin.PACKET_SIZE:][8:9])
+        return len(data)
+
+    def close(self):
+        pass
+
+
+class FakeLoop:
+    """Collects timers instead of running them."""
+
+    def __init__(self):
+        self.timers = []
+
+    def call_later(self, delay, callback, *args):
+        self.timers.append((delay, callback))
+        return object()
+
+    def call_soon_threadsafe(self, callback, *args):
+        callback(*args)
+
+
+class Resets(unittest.TestCase):
+    def worker(self, deck):
+        worker = plugin.HidWorker(FakeLoop(), None, None, None, None)
+        worker._dev = deck
+        return worker
+
+    def test_failed_write_goes_out_before_newer_ones(self):
+        deck = FakeDeck(failures=1)
+        worker = self.worker(deck)
+        worker.submit("bundle", b"1")
+        worker.submit("bundle", b"2")
+        worker._run_commands()
+        self.assertIsNone(worker._dev)
+        worker._dev = deck
+        worker._run_commands()
+        self.assertEqual(deck.sent, [b"1", b"2"])
+
+    def test_bundle_that_keeps_failing_does_not_block_the_queue(self):
+        deck = FakeDeck(failures=plugin.BUNDLE_TRIES)
+        worker = self.worker(deck)
+        worker.submit("bundle", b"1")
+        worker.submit("bundle", b"2")
+        for _ in range(plugin.BUNDLE_TRIES + 1):
+            worker._dev = deck
+            worker._run_commands()
+        self.assertEqual(deck.sent, [b"2"])
+
+    def test_silent_reacquire_is_reported(self):
+        calls = []
+        worker = plugin.HidWorker(FakeLoop(), lambda: calls.append("connect"),
+                                  lambda: calls.append("reacquire"), None, None)
+        device = type("Device", (), {"open_path": lambda self, path: None})
+        with mock.patch.object(plugin.hid, "enumerate", return_value=[{"path": b""}]), \
+                mock.patch.object(plugin.hid, "device", device):
+            worker._open()
+            worker._open()
+        self.assertEqual(calls, ["connect", "reacquire"])
+
+    def test_reacquire_forgets_every_cell_and_backs_off(self):
+        deck = plugin.D200XPlugin(1, "test", "registerPlugin")
+        deck._loop = loop = FakeLoop()
+        delays = []
+        for _ in range(3):
+            deck._sent_cells = {0: b"x"}
+            deck._wide_blanked = True
+            deck._on_device_reacquired()
+            deck._on_device_reacquired()  # already pending: no second one
+            delay, resend = loop.timers.pop()
+            delays.append(round(delay))
+            resend()
+            self.assertEqual((deck._sent_cells, deck._wide_blanked), ({}, False))
+            loop.timers.clear()
+            deck._flush_handle = None
+        self.assertEqual(delays, [0, 10, 20])
+
+
+class DeltaBundles(unittest.TestCase):
+    def test_only_changed_keys_are_named(self):
+        async def run():
+            deck = plugin.D200XPlugin(1, "test", "registerPlugin")
+            deck._loop, deck._blank = asyncio.get_running_loop(), plugin.blank_icon()
+            deck._hid, deck._wide_blanked = mock.Mock(), True
+            deck._registered = True
+            cells = []
+            for colour in ("red", "red", "blue"):
+                deck._icons[2] = plugin.render_icon(picture(colour), wide=False)
+                deck._hid.reset_mock()
+                deck._last_bundle = 0.0
+                await deck._flush()
+                sent = [c.args[1] for c in deck._hid.submit.call_args_list if c.args[0] == "bundle"]
+                cells.append([len(json.loads(zipfile.ZipFile(io.BytesIO(b)).read("manifest.json"))) for b in sent])
+            return cells
+        self.assertEqual(asyncio.run(run()), [[13], [], [1]])
+
+
+class DoublePresses(unittest.TestCase):
+    def presses(self, settings, times):
+        """The events OpenDeck gets when key 3 is tapped at these times."""
+        deck, events = plugin.D200XPlugin(1, "test", "registerPlugin"), []
+        deck._loop, deck._start_hid = mock.Mock(), lambda: None
+        deck._send = lambda payload: events.append(payload["event"])
+        deck._on_global_settings({"wideMode": "clock", **settings})
+        events.clear()
+        for now in times:
+            with mock.patch.object(plugin.time, "monotonic", return_value=now):
+                deck._on_hid_input((3, True, None))
+                deck._on_hid_input((3, False, None))
+        return events
+
+    def test_off_by_default(self):
+        self.assertEqual(self.presses({}, [10.0, 10.1]), ["keyDown", "keyUp"] * 2)
+
+    def test_second_press_is_dropped_with_its_release(self):
+        self.assertEqual(self.presses({"repressGuard": 800}, [10.0, 10.5]), ["keyDown", "keyUp"])
+        self.assertEqual(self.presses({"repressGuard": 800}, [10.0, 10.9]), ["keyDown", "keyUp"] * 2)
+
+    def test_bad_setting_means_off(self):
+        self.assertEqual(self.presses({"repressGuard": "x"}, [10.0, 10.1]), ["keyDown", "keyUp"] * 2)
+
+
+class Background(unittest.TestCase):
+    def test_covers_the_wide_screen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wide_background.png"
+            for size in ((458, 196), (300, 900), (1600, 200)):
+                path.write_bytes(picture("white", size))
+                with Image.open(io.BytesIO(plugin.render_background(str(path)))) as icon:
+                    self.assertEqual(icon.size, (196, 196))
+                    self.assertEqual(icon.getpixel((0, 0)), (255, 255, 255))
+                    self.assertEqual(icon.getpixel((195, 195)), (255, 255, 255))
+
+    def test_unreadable_file_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wide_background.png"
+            path.write_bytes(b"not a picture")
+            self.assertIsNone(plugin.render_background(str(path)))
 
 
 class OpenDeck(unittest.TestCase):

@@ -18,9 +18,27 @@
 - **Borde de las teclas**: un borde negro de 4, 8 o 12 píxeles alrededor de cada
   tecla, en los ajustes de la acción Wide screen, para que las imágenes no
   lleguen hasta el borde de la pantalla.
+- **Imagen de fondo en la pantalla ancha**: un `wide_background.png` en la carpeta
+  del plugin se dibuja bajo los relojes y los indicadores.
+- **Ignorar pulsaciones dobles**: un ajuste opcional de la acción Wide screen que
+  descarta una segunda pulsación de la misma tecla en menos de 0,4, 0,8 o 1,2 s,
+  para que pulsar dos veces una tecla que cambia de página no pulse también una
+  tecla de la página nueva. Desactivado por defecto.
+
+### Cambiado
+
+- **Solo se envían las teclas que cambian.** Un paquete lleva ahora solo las
+  teclas cuyo icono ha cambiado; las demás conservan su imagen. Una tecla en
+  vivo (un temporizador, un indicador) ya no hace parpadear todo el deck.
+- **Actualizaciones cada 0,5 s en vez de 1,5 s.** Con paquetes más pequeños el
+  firmware aguanta: 0,5 s funcionó durante minutos de paquetes seguidos sin un
+  solo reinicio. `D200X_MIN_INTERVAL` lo cambia.
 
 ### Corregido
 
+- **Una tecla que cambiaba más rápido que cada 0,35 s congelaba el deck.** Cada
+  cambio reiniciaba la espera, así que no salía ningún paquete hasta que paraba.
+  Ahora los cambios se juntan en ventanas fijas de 0,35 s.
 - **Saludo inicial (`GETBASE`) y cola de reconexión**: envía `GETBASE` al
   conectar para que el firmware salga al instante del modo autónomo, vacía las
   escrituras acumuladas mientras el deck estuvo desconectado y registra la

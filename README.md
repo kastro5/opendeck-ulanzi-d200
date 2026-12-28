@@ -284,12 +284,26 @@ The system monitor gets CPU and RAM from the OS. GPU load comes from
 `nvidia-smi` on NVIDIA cards, or from `gpu_busy_percent` on Linux AMD cards. On
 other GPUs the gauge reads 0.
 
+**Background picture.** Put a picture named `wide_background.png` in the
+plugin's folder and restart OpenDeck: the clocks and gauges are drawn over it.
+Any size works; it's scaled and cropped to cover the screen (458×196). Keep a
+copy elsewhere, because reinstalling the plugin replaces its folder.
+
 ### Key border
 
 Pictures that fill their whole square run right into the edge of the key's
 screen. The **Wide screen** action's settings also have **Key border** (none,
 thin, medium, wide): a black border of 0, 4, 8 or 12 pixels around every key's
 picture, the wide screen excepted. It's global like the mode.
+
+### Ignore double presses
+
+A key that opens another page is easily tapped twice, because the deck shows the
+new page only after a moment; the second tap then presses whatever the new page
+has in the same place. **Ignore double presses** in the **Wide screen** action's
+settings drops a second press of the same key within 0.4, 0.8 or 1.2 s. It's off
+by default, because it also drops intentional fast presses such as volume or
+undo, and it's global like the mode.
 
 ### Brightness
 
@@ -308,9 +322,9 @@ OpenDeck's brightness setting and the **Device Brightness** action are passed st
   correctly with no plugin update.
 - **D200X side buttons get their own row** in the editor, at full size, rather
   than sitting beside the dials. This is the same OpenDeck layout limitation.
-- **Icons are re-sent as one bundle.** The firmware can't update a single key, so
-  every change re-sends all icons (see [How it works](#how-it-works)). A page with
-  many fast-changing keys updates at most every 1.5 s.
+- **Icons go out in bundles.** The firmware takes icons only as a ZIP bundle
+  (see [How it works](#how-it-works)), so the deck updates at most every 0.5 s,
+  however fast a key changes.
 - **Only one program can drive the deck.** Close Ulanzi Studio, and don't install
   a second D200 plugin such as `com.glmagalhaes.ulanzi.d200.sdPlugin`.
 
@@ -364,10 +378,16 @@ bundle** containing a `manifest.json` and every icon, sent in 1024-byte packets.
 So the plugin:
 
 1. scales each image to 196×196 and caches it;
-2. waits for bursts of updates to settle (0.35 s) and sends at most one bundle
-   every 1.5 s;
-3. pads the ZIP until no `0x00` or `0x7c` byte lands on a packet boundary, which
+2. collects the updates of 0.35 s into one bundle and sends at most one bundle
+   every 0.5 s (`D200X_MIN_INTERVAL` overrides it);
+3. puts only the keys whose icon changed into the bundle: a key named in the
+   bundle is repainted, one left out keeps its picture, so a live key doesn't
+   make the others blink;
+4. pads the ZIP until no `0x00` or `0x7c` byte lands on a packet boundary, which
    works around a firmware parsing bug.
+
+After a reconnect or firmware reset every key is sent again. If the deck keeps
+resetting, those full bundles are spaced out, from 10 s up to 5 min.
 
 While the firmware draws the wide screen itself (clock or system monitor), that
 cell is left out of the bundle, so it doesn't flicker on every update.

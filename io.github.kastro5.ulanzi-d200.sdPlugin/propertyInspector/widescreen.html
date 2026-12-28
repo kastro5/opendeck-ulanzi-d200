@@ -74,6 +74,15 @@
 					margin4: "Thin",
 					margin8: "Medium",
 					margin12: "Wide",
+					repress: "Ignore double presses",
+					repressHint:
+						"Ignores a second press of the same key within this time, so tapping a " +
+						"page-switching key twice doesn't also press a key on the new page. Fast " +
+						"repeated presses (volume, undo) are ignored too.",
+					repress0: "Off",
+					repress400: "0.4 s",
+					repress800: "0.8 s",
+					repress1200: "1.2 s",
 					model: "Model",
 					modelHint:
 						"Both models look the same to the computer, so pick yours here. " +
@@ -102,6 +111,16 @@
 					margin4: "Fino",
 					margin8: "Medio",
 					margin12: "Ancho",
+					repress: "Ignorar pulsaciones dobles",
+					repressHint:
+						"Ignora una segunda pulsación de la misma tecla dentro de este tiempo, para " +
+						"que pulsar dos veces una tecla que cambia de página no pulse también una " +
+						"tecla de la página nueva. También se ignoran las pulsaciones rápidas " +
+						"repetidas (volumen, deshacer).",
+					repress0: "Desactivado",
+					repress400: "0,4 s",
+					repress800: "0,8 s",
+					repress1200: "1,2 s",
 					model: "Modelo",
 					modelHint:
 						"Para el ordenador los dos modelos son idénticos, así que elige el tuyo aquí. " +
@@ -135,6 +154,11 @@
 				for (const px of [0, 4, 8, 12]) {
 					document.querySelector(`#margin option[value="${px}"]`).textContent = strings["margin" + px];
 				}
+				document.getElementById("repressLabel").textContent = strings.repress;
+				document.getElementById("repressHint").textContent = strings.repressHint;
+				for (const ms of [0, 400, 800, 1200]) {
+					document.querySelector(`#repress option[value="${ms}"]`).textContent = strings["repress" + ms];
+				}
 				for (const key of ["clock", "time", "timedate", "timeweekday", "datetimeweekday", "stats", "off"]) {
 					document.querySelector(`option[value="${key}"]`).textContent = strings[key];
 				}
@@ -147,6 +171,7 @@
 				const mode = document.getElementById("mode");
 				const model = document.getElementById("model");
 				const margin = document.getElementById("margin");
+				const repress = document.getElementById("repress");
 				let settings = {};
 
 				const websocket = new WebSocket("ws://localhost:" + inPort);
@@ -161,6 +186,7 @@
 					mode.value = settings.wideMode || "clock";
 					model.value = settings.model || "d200x";
 					margin.value = String(settings.keyMargin || 0);
+					repress.value = String(settings.repressGuard || 0);
 				};
 
 				// Global, not per-instance: the wide screen has one mode whether
@@ -179,6 +205,7 @@
 				mode.onchange = () => save({ wideMode: mode.value });
 				model.onchange = () => save({ model: model.value });
 				margin.onchange = () => save({ keyMargin: Number(margin.value) });
+				repress.onchange = () => save({ repressGuard: Number(repress.value) });
 			}
 		</script>
 	</head>
@@ -215,5 +242,15 @@
 			</select>
 		</div>
 		<p id="marginHint"></p>
+		<div class="row">
+			<label id="repressLabel" for="repress">Ignore double presses</label>
+			<select id="repress">
+				<option value="0">Off</option>
+				<option value="400">0.4 s</option>
+				<option value="800">0.8 s</option>
+				<option value="1200">1.2 s</option>
+			</select>
+		</div>
+		<p id="repressHint"></p>
 	</body>
 </html>

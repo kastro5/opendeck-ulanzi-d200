@@ -103,6 +103,10 @@ CMD_IN_GET_BASE = 0x0303
 
 ICON_SIZE = 196          # native icon resolution of a single screen
 WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
+# The wide screen's real panel is 458x196 (bitfocus/companion-surface-ulanzi-
+# stream-controller), so pictures composed for it -- the background --
+# are laid out at that ratio before being squeezed into the 196x196 icon.
+WIDE_SCREEN_WIDTH = 458
 
 # How many paddings to try before giving up on a clean bundle layout. A live
 # page bundles ~217 KiB, which puts ~216 bytes on a packet boundary, and each
@@ -129,6 +133,9 @@ DIGITAL_CLOCK_MODES = frozenset({WINDOW_MODE_DATE_TIME_WEEKDAY, WINDOW_MODE_TIME
 # plugin's global settings and edited from the "Wide screen" property inspector.
 ACTION_WIDE_SCREEN = "io.github.kastro5.ulanzi-d200.widescreen"
 WIDE_SETTING = "wideMode"
+# Milliseconds in which a second press of the same key is ignored; 0 is off.
+REPRESS_SETTING = "repressGuard"
+MAX_REPRESS_GUARD = 2000
 # Global setting: a black border of this many pixels (of 196) around every key's
 # picture, so artwork that fills its square doesn't run into the screen's edge.
 KEY_MARGIN_SETTING = "keyMargin"
@@ -149,6 +156,10 @@ CLOCK_LOCALES = {
     "de": ("%d.%m.%Y", ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")),
     "es": ("%d/%m/%Y", ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")),
 }
+# Optional picture under the firmware's clock/gauges: the firmware draws them
+# over the wide cell without clearing it, so whatever we paint there once is
+# the background. Any aspect works; it is scaled to cover the wide screen.
+WIDE_BACKGROUND_FILE = "wide_background.png"
 WIDE_DEFAULT = "clock"
 
 # --------------------------------------------------------------------------- #
@@ -298,9 +309,17 @@ def legacy_plugins_installed() -> list[str]:
 # --------------------------------------------------------------------------- #
 
 FLUSH_DEBOUNCE = 0.35    # coalesce a burst of setImage events into one bundle
-MIN_BUNDLE_INTERVAL = 1.5  # never push ZIP bundles faster than this
+# Never push ZIP bundles faster than this. D200X_MIN_INTERVAL overrides it,
+# for measuring how far a given firmware can be pushed.
+# 0.5 s held for 2.5 min of 1- to 4-key bundles (~125 KiB) back to back without a
+# single firmware reset once bundles carry only the changed cells.
+MIN_BUNDLE_INTERVAL = float(os.environ.get("D200X_MIN_INTERVAL", "0.5"))
 CLOCK_INTERVAL = 2.0     # how often the CPU/RAM/GPU gauges are refreshed
 GPU_INTERVAL = 5.0       # GPU utilisation is the expensive one to sample
+# After a short reset every cell is sent again. That full bundle is the largest
+# there is and may itself reset the deck, so repeats wait longer and longer.
+RESEND_BACKOFF = (10.0, 300.0)   # seconds: first wait, longest wait
+BUNDLE_TRIES = 3         # give up on a bundle the deck keeps failing on
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
 SETTINGS_WAIT = 2.0      # how long the first registration waits to learn the model
 HID_READ_TIMEOUT_MS = 100  # also the longest a queued write waits to go out
@@ -431,6 +450,23 @@ def render_icon(raw: bytes, wide: bool, margin: int = 0) -> bytes:
         out = io.BytesIO()
         img.save(out, format="PNG", optimize=True)
         return out.getvalue()
+
+
+def render_background(path: str) -> Optional[bytes]:
+    """Scale-and-crop a picture to the wide screen, then squeeze it like a wide icon."""
+    try:
+        with Image.open(path) as src:
+            img = src.convert("RGB")
+    except (OSError, ValueError):
+        return None
+    scale = max(WIDE_SCREEN_WIDTH / img.width, ICON_SIZE / img.height)
+    img = img.resize((round(img.width * scale), round(img.height * scale)), Image.Resampling.LANCZOS)
+    left, top = (img.width - WIDE_SCREEN_WIDTH) // 2, (img.height - ICON_SIZE) // 2
+    img = img.crop((left, top, left + WIDE_SCREEN_WIDTH, top + ICON_SIZE))
+    img = img.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    img.save(out, format="PNG", optimize=True)
+    return out.getvalue()
 
 
 def blank_icon() -> bytes:
@@ -603,13 +639,16 @@ class HidWorker(threading.Thread):
     for ``RECONNECT_GRACE`` seconds.
     """
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_disconnect, on_input):
+    def __init__(self, loop: asyncio.AbstractEventLoop, on_connect, on_reacquire, on_disconnect, on_input):
         super().__init__(name="d200x-hid", daemon=True)
         self._loop = loop
         self._on_connect = on_connect
+        self._on_reacquire = on_reacquire
         self._on_disconnect = on_disconnect
         self._on_input = on_input
         self._commands: "queue.Queue[Tuple[str, tuple]]" = queue.Queue()
+        self._retry: Optional[Tuple[str, tuple]] = None  # failed write, goes first
+        self._failures = 0
         self._stop = threading.Event()
         self._dev = None
         self._announced = False
@@ -663,11 +702,13 @@ class HidWorker(threading.Thread):
                     self._commands.get_nowait()
                 except queue.Empty:
                     break
+            self._retry, self._failures = None, 0
             self._announced = True
             logger.info("Deck connected")
             self._dispatch(self._on_connect)
         else:
             logger.info("Deck HID handle reacquired")
+            self._dispatch(self._on_reacquire)
         return True
 
     def _drop(self, reason: str) -> None:
@@ -691,10 +732,13 @@ class HidWorker(threading.Thread):
 
     def _run_commands(self) -> None:
         while True:
-            try:
-                kind, args = self._commands.get_nowait()
-            except queue.Empty:
-                return
+            if self._retry is not None:
+                kind, args = self._retry
+            else:
+                try:
+                    kind, args = self._commands.get_nowait()
+                except queue.Empty:
+                    return
             try:
                 if kind == "bundle":
                     send_bundle(self._dev, args[0])
@@ -703,9 +747,18 @@ class HidWorker(threading.Thread):
                     if args[0] == CMD_SET_BRIGHTNESS:
                         self._brightness = args[1]
                 self._last_write = time.monotonic()
+                self._retry, self._failures = None, 0
             except Exception as exc:
-                # Re-queue so the write survives the reconnect.
-                self._commands.put((kind, args))
+                # Keep the write for after the reconnect, ahead of the queue: a
+                # bundle carries only some cells, so an older one landing after
+                # a newer one would put old pictures back.
+                self._retry = (kind, args)
+                self._failures += 1
+                if kind == "bundle" and self._failures >= BUNDLE_TRIES:
+                    # Don't hold up everything behind it. Its cells are sent
+                    # again after the reacquire that follows.
+                    logger.warning("Gave up on a bundle after %d tries", self._failures)
+                    self._retry, self._failures = None, 0
                 self._drop(f"write: {exc}")
                 return
 
@@ -765,7 +818,15 @@ class D200XPlugin:
 
         self._icons: Dict[int, bytes] = {}
         self._blank = b""
-        self._sent_signature: Optional[str] = None
+        # What each cell is known to show, as the SHA-1 of the icon last sent to
+        # it. Only cells that differ go into the next bundle: a cell named in the
+        # manifest is repainted, so naming unchanged ones blinks the whole deck.
+        # Cleared whenever the device may have lost its picture (reconnect,
+        # firmware reset, model switch) so the next bundle is a full one.
+        self._sent_cells: Dict[int, bytes] = {}
+        self._resend_handle: Optional[asyncio.TimerHandle] = None
+        self._last_resend = float("-inf")
+        self._resend_wait = 0.0
         self._flush_handle: Optional[asyncio.TimerHandle] = None
         self._flush_task: Optional[asyncio.Task] = None
         self._last_bundle = 0.0
@@ -774,7 +835,7 @@ class D200XPlugin:
         self._window_mode_sent: Optional[int] = None
         self._wide_setting = WIDE_DEFAULT
         self._settings_seen = False
-        self._wide_blanked = False         # is our black background in the wide cell?
+        self._wide_blanked = False         # is our background in the wide cell?
         self._wide_contexts: set = set()   # our own action sitting on the wide key
         self._stats = SystemStats()
         self._stats_cache: Tuple[int, int, int] = (0, 0, 0)
@@ -782,6 +843,10 @@ class D200XPlugin:
         self._hid_started = False
         self._raw_icons: Dict[int, bytes] = {}      # OpenDeck's images, to redraw on a border change
         self._key_margin = 0
+        self._repress_guard = 0.0                   # seconds, 0 = off
+        self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
+        self._swallowed: set = set()                # keys whose release must be dropped too
+        self._background: Optional[bytes] = None    # wide-cell picture under the clock
 
     # -- websocket ---------------------------------------------------------- #
 
@@ -797,10 +862,15 @@ class D200XPlugin:
     async def run(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._blank = await asyncio.to_thread(blank_icon)
+        background = os.path.join(plugin_dir(), WIDE_BACKGROUND_FILE)
+        if os.path.isfile(background):
+            self._background = await asyncio.to_thread(render_background, background)
+            logger.info("Wide background: %s", "loaded" if self._background else "unreadable")
 
         self._hid = HidWorker(
             self._loop,
             lambda: self._loop.create_task(self._on_device_connected()),
+            self._on_device_reacquired,
             lambda: self._loop.create_task(self._on_device_disconnected()),
             self._on_hid_input,
         )
@@ -866,8 +936,9 @@ class D200XPlugin:
         # A device that has just been powered up is showing its boot logo, and
         # one that was merely replugged is showing whatever it had before. Either
         # way we no longer know what is in the wide cell, so the next bundle has
-        # to repaint it.
+        # to repaint it. The same goes for every key, so forget what we sent.
         self._wide_blanked = False
+        self._sent_cells.clear()
 
         # Mirror Ulanzi Studio's initial GETBASE handshake so the firmware
         # transitions immediately from standalone mode to host mode.
@@ -889,10 +960,29 @@ class D200XPlugin:
             # Re-arm the cached bundle rather than asking OpenDeck to re-render:
             # a rerender request on every firmware reset turns into a loop.
             logger.info("Restoring %d cached icons", len(self._icons))
-            self._sent_signature = None
             self._schedule_flush()
         else:
             await self._send({"event": "rerenderImages", "payload": self._model.id})
+
+    def _on_device_reacquired(self) -> None:
+        """The deck was away for a moment and may have lost some pictures."""
+        if self._resend_handle is not None:
+            return
+        since = time.monotonic() - self._last_resend
+        first, longest = RESEND_BACKOFF
+        if since > 2 * longest:
+            self._resend_wait = 0.0
+        delay = max(0.0, self._resend_wait - since)
+        self._resend_wait = min(max(2 * self._resend_wait, first), longest)
+        self._resend_handle = self._loop.call_later(delay, self._resend_all)
+
+    def _resend_all(self) -> None:
+        self._resend_handle = None
+        self._last_resend = time.monotonic()
+        logger.info("Sending every key again after a short reset")
+        self._sent_cells.clear()
+        self._wide_blanked = False
+        self._schedule_flush()
 
     async def _on_device_disconnected(self) -> None:
         if not self._registered:
@@ -909,6 +999,7 @@ class D200XPlugin:
         self._model = model
         # The other model has its own profile, so nothing cached carries over.
         self._icons.clear()
+        self._sent_cells.clear()
         self._raw_icons.clear()
         self._wide_contexts.clear()
         if registered:
@@ -952,6 +1043,13 @@ class D200XPlugin:
         except (TypeError, ValueError):
             margin = 0
         self._set_key_margin(margin)
+        try:
+            guard = max(0, min(MAX_REPRESS_GUARD, int(settings.get(REPRESS_SETTING, 0)))) / 1000
+        except (TypeError, ValueError):
+            guard = 0.0
+        if guard != self._repress_guard:
+            self._repress_guard = guard
+            logger.info("Ignore double presses: %s", f"{guard:.1f} s" if guard else "off")
 
         mode = str(settings.get(WIDE_SETTING, WIDE_DEFAULT)).lower()
         if mode not in WIDE_MODES:
@@ -1059,6 +1157,21 @@ class D200XPlugin:
                 # presses; re-assert image mode immediately so its built-in
                 # clock does not stay overlaid on a custom wide-screen image.
                 self._push_window_mode("wide key pressed")
+            # A key that switches pages is often tapped again because the deck
+            # shows the new page only after a moment, and that tap lands on
+            # whatever the new page has in the same place. Off by default: it
+            # would also drop intentional fast presses (volume, undo, counters).
+            if pressed:
+                now = time.monotonic()
+                last = self._last_press.get(index)
+                if self._repress_guard and last is not None and now - last < self._repress_guard:
+                    self._swallowed.add(index)
+                    logger.debug("Ignored a second press of key %d", index)
+                    return
+                self._last_press[index] = now
+            elif index in self._swallowed:
+                self._swallowed.discard(index)
+                return
             payload = {"event": "keyDown" if pressed else "keyUp",
                        "payload": {"device": self._model.id, "position": index}}
         else:
@@ -1070,8 +1183,11 @@ class D200XPlugin:
     # -- icon bundle flushing ----------------------------------------------- #
 
     def _schedule_flush(self) -> None:
+        # A fixed window, not a trailing debounce: restarting the timer on every
+        # event starves the deck completely while a plugin updates faster than
+        # FLUSH_DEBOUNCE (an animation, a countdown, a dial being turned).
         if self._flush_handle is not None:
-            self._flush_handle.cancel()
+            return
         self._flush_handle = self._loop.call_later(FLUSH_DEBOUNCE, self._start_flush)
 
     def _start_flush(self) -> None:
@@ -1109,28 +1225,38 @@ class D200XPlugin:
         # that used to sit on the key. Lay down a black background the first time
         # we take the cell over, then go back to omitting it -- one repaint at
         # connect costs nothing, one on every push is the flicker we just fixed.
+        under = self._background or self._blank
         if omit and not self._wide_blanked:
             omit = frozenset()
-            icons[WIDE_KEY] = self._blank
+            icons[WIDE_KEY] = under
 
-        signature = hashlib.sha1(
-            b"".join(hashlib.sha1(icons[i]).digest() for i in SCREEN_KEYS if i not in omit)
-            + repr(sorted(omit)).encode()
-        ).hexdigest()
-        if signature == self._sent_signature:
+        # While the firmware draws the wide cell, whatever we last sent there is
+        # gone from view; forget it so taking the cell back repaints it.
+        if WIDE_KEY in omit:
+            self._sent_cells.pop(WIDE_KEY, None)
+
+        # Delta bundle: a cell named in the manifest is repainted, a cell left out
+        # keeps its picture (the wide-screen omit above relies on the same rule).
+        # So only the cells whose icon actually changed go out, and a live key no
+        # longer makes every other key blink with it.
+        digests = {i: hashlib.sha1(icons[i]).digest() for i in SCREEN_KEYS if i not in omit}
+        changed = [i for i, d in digests.items() if self._sent_cells.get(i) != d]
+        if not changed:
             return
+        omit = frozenset(SCREEN_KEYS) - frozenset(changed)
 
         bundle = await asyncio.to_thread(build_bundle, icons, omit)
-        self._sent_signature = signature
+        for i in changed:
+            self._sent_cells[i] = digests[i]
         self._last_bundle = time.monotonic()
         self._hid.submit("bundle", bundle)
-        logger.info("Pushed icon bundle (%d icons, %.1f KiB%s)", len(self._icons), len(bundle) / 1024,
-                    "" if WIDE_KEY in omit else ", wide cell repainted")
+        logger.info("Pushed icon bundle (%d of %d cells, %.1f KiB%s)", len(changed), len(digests),
+                    len(bundle) / 1024, "" if WIDE_KEY in omit else ", wide cell repainted")
         if WIDE_KEY not in omit:
             # This bundle paints the wide cell, so its background stops being a
-            # guess: black if that is what went out, an icon otherwise -- and an
+            # guess: ours if that is what went out, an icon otherwise -- and an
             # icon has to be cleared again once the firmware takes the cell back.
-            self._wide_blanked = icons[WIDE_KEY] == self._blank
+            self._wide_blanked = icons[WIDE_KEY] == under
             if mode != WINDOW_MODE_IMAGE:
                 # Painting the cell drops the firmware out of clock and stats
                 # mode, and _apply_wide_mode will not restate a mode it believes
