@@ -91,7 +91,9 @@ def notes(version: str) -> str:
 |---|---|
 {rows}
 
-Same zip for Windows and Linux, self-contained on both (no Python needed). Install it from OpenDeck's plugin catalogue (pick your model when asked), or extract it into OpenDeck's `plugins` folder and restart OpenDeck. Upgrading from before 1.4.0: the plugin's folder is now `io.github.kastro5.ulanzi-d200.sdPlugin`; remove the old `dev.kastro5.ulanzi-d200.sdPlugin` or `com.ulanzi.d200x.sdPlugin` (OpenDeck's Plugins tab), and your settings carry over. A Wide screen action you had placed has to be placed again. Full instructions are in the [README]({REPO}#install).
+Extract the zip into OpenDeck's `plugins` folder, replacing the old one, and restart OpenDeck. Your keys and settings stay. The same zip works on every system: nothing else to install on Windows and Linux, while macOS needs a Python environment. The steps for each are in the [README]({REPO}#install).
+
+Upgrading from before 1.4.0? See [Updating]({REPO}#updating).
 
 Built by GitHub Actions from the tagged commit.
 """

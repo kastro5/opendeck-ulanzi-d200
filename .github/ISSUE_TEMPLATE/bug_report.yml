@@ -1,0 +1,35 @@
+name: Problem report
+description: Something doesn't work with your deck
+body:
+  - type: markdown
+    attributes:
+      value: The [Troubleshooting](https://github.com/kastro5/opendeck-ulanzi-d200#troubleshooting) section covers the most common problems. Puedes escribir en español.
+  - type: dropdown
+    id: model
+    attributes:
+      label: Deck
+      options: [D200X, D200H]
+    validations: {required: true}
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11, Arch Linux, macOS 15…
+    validations: {required: true}
+  - type: input
+    id: versions
+    attributes:
+      label: Plugin and OpenDeck versions
+      placeholder: plugin 1.5.0, OpenDeck 2.14.4 (native or Flatpak)
+    validations: {required: true}
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens, and what did you expect?
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes:
+      label: Plugin log
+      description: Where to find it is under [Logs](https://github.com/kastro5/opendeck-ulanzi-d200#logs). Look it over before pasting, in case it has something private.
+      render: text

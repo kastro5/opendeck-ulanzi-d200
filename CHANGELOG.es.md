@@ -2,7 +2,7 @@
 
 # Registro de cambios
 
-## Sin publicar
+## 1.5.0 — 2026-12-28
 
 ### Añadido
 

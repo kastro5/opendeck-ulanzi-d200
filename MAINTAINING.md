@@ -28,7 +28,9 @@ use two-factor authentication, and never merge code you haven't read.
 4. **Check the paperwork:** a user-visible change needs an entry under
    `## Unreleased` in both `CHANGELOG.md` and `CHANGELOG.es.md`, and any README
    change goes in both languages.
-5. **Prefer off by default** for anything that changes how existing decks behave,
+5. **Squash with a clear title.** GitHub may suggest an old commit's title;
+   use the pull request's current one, since it can't be changed on `main` later.
+6. **Prefer off by default** for anything that changes how existing decks behave,
    and a setting in the *Wide screen* action over an environment variable.
 
 ### Trying one on a deck
@@ -55,8 +57,22 @@ python -m unittest discover -s tests -v
 
 ## Releasing
 
-The steps are in the README, under
-[Making a release](README.md#making-a-release). Before tagging:
+Releases are built by GitHub Actions, not on a developer's PC:
+
+1. Bump `Version` in `io.github.kastro5.ulanzi-d200.sdPlugin/manifest.json`, and add a
+   `## <version>` entry to `CHANGELOG.md` (and `CHANGELOG.es.md`). The English
+   entry becomes the release notes.
+2. Merge that into `main` with a pull request.
+3. Tag the merged commit and push the tag (only the repository owner can):
+   `git switch main && git pull && git tag -a v1.2.3 -m "v1.2.3" && git push origin v1.2.3`
+
+The [Release workflow](.github/workflows/release.yml) builds the exe on
+Windows, checks that it starts, packages both zips, and publishes the release.
+It refuses a tag that doesn't match the manifest version. To test a build
+without publishing, run the workflow by hand from the Actions tab and download
+the zips from its artifacts.
+
+Before tagging:
 
 - run the Release workflow by hand from the Actions tab and try the zip it
   builds on a deck, because the checks don't test the packaged build;
@@ -64,3 +80,19 @@ The steps are in the README, under
 
 If a release turns out to be broken, publish a fixed version with a higher
 number. Don't move or reuse a tag.
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `io.github.kastro5.ulanzi-d200.sdPlugin/` | the plugin: `d200x_plugin.py`, `manifest.json`, icons, settings panel |
+| `install.ps1` | Windows build + install script |
+| `requirements-build.txt` | pinned build dependencies, shared by `install.ps1` and CI |
+| `scripts/package_release.py` | packages the exe into the per-model release zips |
+| `.github/workflows/release.yml` | builds and publishes releases |
+| `.github/workflows/checks.yml` | runs the tests on every pull request |
+| `tests/` | tests that need no deck |
+| `docs/` | how the plugin works, and the README's pictures |
+| `install.sh` | Linux install script |
+| `60-ulanzi-d200x.rules` | Linux udev rule |
+| `CHANGELOG.md` | release notes |

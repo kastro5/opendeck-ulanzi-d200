@@ -16,7 +16,8 @@ the reference implementation of the wire protocol and is worth reading when a
 protocol question comes up. Both drive the same USB device, so **only one may run
 at a time**.
 
-Remote: `git@github.com:edubox/opendeck-ulanzi-d200x.git`, branch `main`.
+Remote: `git@github.com:kastro5/opendeck-ulanzi-d200.git`, branch `main` (pull
+requests only). It's a fork of `edubox/opendeck-ulanzi-d200x`.
 
 ## Layout
 
@@ -60,7 +61,8 @@ two characters (`"ul"`).
 
 ## The wide screen (key 13)
 
-One global setting, `{"wideMode": "clock" | "stats" | "off"}`, stored by OpenDeck
+One global setting, `{"wideMode": "clock" | "time" | "timedate" |
+"timeweekday" | "datetimeweekday" | "stats" | "off"}`, stored by OpenDeck
 in `~/.config/opendeck/settings/io.github.kastro5.ulanzi-d200.sdPlugin.json` and edited from
 the **Wide screen** action's property inspector (`io.github.kastro5.ulanzi-d200.widescreen`).
 It applies whether or not that action is on key 13, so it also governs the empty
