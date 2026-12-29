@@ -2,6 +2,15 @@
 
 # Registro de cambios
 
+## Unreleased
+
+### Cambiado
+
+- **Cambios de página más rápidos.** La página nueva se envía en cuanto OpenDeck
+  ha informado de todas sus teclas, de una vez y sin una página negra antes. Los
+  iconos ya dibujados se reutilizan, y al empaquetar ya no se prueban
+  disposiciones al azar. En un D200X el cambio típico pasó de 0,84 s a 0,50 s.
+
 ## 1.5.0 — 2026-12-28
 
 ### Añadido

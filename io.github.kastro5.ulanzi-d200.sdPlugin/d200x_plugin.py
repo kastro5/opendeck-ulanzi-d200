@@ -38,7 +38,6 @@ import json
 import logging
 import os
 import queue
-import random
 import shutil
 import struct
 import subprocess
@@ -108,12 +107,10 @@ WIDE_ICON_WIDTH = 392    # the double-width screen is squeezed from 392 -> 196
 # are laid out at that ratio before being squeezed into the 196x196 icon.
 WIDE_SCREEN_WIDTH = 458
 
-# How many paddings to try before giving up on a clean bundle layout. A live
-# page bundles ~217 KiB, which puts ~216 bytes on a packet boundary, and each
-# has to dodge two values out of 256 -- so barely 8% of layouts come out clean
-# and 31 tries left one push in thirteen going out malformed. A try costs a few
-# milliseconds and the expected count is unchanged (~12); only the tail moves.
-BUNDLE_LAYOUT_ATTEMPTS = 200
+# How many paddings to pack before giving up on a clean bundle layout. They are
+# picked by looking up which ones fit (see build_bundle), so the first or second
+# one is nearly always clean.
+BUNDLE_LAYOUT_ATTEMPTS = 20
 
 # Small-window (double-width screen) modes understood by the firmware.
 WINDOW_MODE_STATS = 0
@@ -309,6 +306,14 @@ def legacy_plugins_installed() -> list[str]:
 # --------------------------------------------------------------------------- #
 
 FLUSH_DEBOUNCE = 0.35    # coalesce a burst of setImage events into one bundle
+# A page switch starts with OpenDeck clearing the whole deck; 0.1-0.2 s later it
+# reports every key of the new page, the empty ones too. Send the page once all
+# are in, and never the cleared deck in between: that would be a black page, and
+# MIN_BUNDLE_INTERVAL would hold the real one back behind it.
+PAGE_SETTLE = 0.03       # after the last report, for pictures replaced right away
+PAGE_TIMEOUT = 0.6       # send what there is if the next key takes longer than this
+FLUSH_RETRY = 0.05       # a flush that is due while another one is running
+ICON_CACHE_SIZE = 256    # rendered pictures kept, about 20 KiB each
 # Never push ZIP bundles faster than this. D200X_MIN_INTERVAL overrides it,
 # for measuring how far a given firmware can be pushed.
 # 0.5 s held for 2.5 min of 1- to 4-key bundles (~125 KiB) back to back without a
@@ -322,7 +327,7 @@ RESEND_BACKOFF = (10.0, 300.0)   # seconds: first wait, longest wait
 BUNDLE_TRIES = 3         # give up on a bundle the deck keeps failing on
 RECONNECT_GRACE = 30.0   # tolerate this long of HID absence before deregistering
 SETTINGS_WAIT = 2.0      # how long the first registration waits to learn the model
-HID_READ_TIMEOUT_MS = 100  # also the longest a queued write waits to go out
+HID_READ_TIMEOUT_MS = 25  # also the longest a queued write waits to go out
 # The firmware falls back to its boot logo when the host goes quiet for well
 # under a minute (homedeck pings it every second). Restating the brightness is
 # a keep-alive that redraws nothing; restating the clock mode would blink.
@@ -475,6 +480,45 @@ def blank_icon() -> bytes:
     return out.getvalue()
 
 
+def _pack(icons: Dict[int, bytes], omit: frozenset, padding: int) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        # First, and stored as is: each byte of it moves everything behind it
+        # by exactly one byte.
+        zf.writestr("dummy.txt", "x" * padding, zipfile.ZIP_STORED)
+
+        manifest: Dict[str, dict] = {}
+        written: Dict[str, bool] = {}
+        for index in SCREEN_KEYS:
+            if index in omit:
+                continue
+            entry = {"State": 0, "ViewParam": [{"Text": ""}]}
+            png = icons.get(index)
+            if png:
+                # Content-addressed so identical icons are stored once and a
+                # changed icon always gets a name the firmware hasn't cached.
+                name = f"icons/{hashlib.sha1(png).hexdigest()[:12]}.png"
+                if name not in written:
+                    zf.writestr(name, png)
+                    written[name] = True
+                entry["ViewParam"][0]["Icon"] = name
+            manifest[f"{index % COLUMNS}_{index // COLUMNS}"] = entry
+
+        zf.writestr("manifest.json", json.dumps(manifest, sort_keys=True,
+                                               separators=(",", ":"), indent=2))
+    return buffer.getvalue()
+
+
+def _clean_layout(data: bytes, shift: int = 0) -> bool:
+    """Whether no packet would start with a byte the firmware chokes on, with
+    the contents moved back by ``shift`` bytes."""
+    start = CHUNK_DATA - shift
+    if start < 0:
+        start += PACKET_SIZE
+    packet_starts = data[start::PACKET_SIZE]
+    return b"\x00" not in packet_starts and b"\x7c" not in packet_starts
+
+
 def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> bytes:
     """Pack icons + manifest into the ZIP bundle the firmware expects.
 
@@ -484,44 +528,25 @@ def build_bundle(icons: Dict[int, bytes], omit: Optional[frozenset] = None) -> b
     push flashes the icon underneath for as long as the repaint takes.
 
     The firmware chokes on 0x00/0x7c bytes landing on a 1024-byte packet
-    boundary, so the bundle is rebuilt with differently sized padding until the
-    layout is clean.
+    boundary. Compressing a full page takes over 10 ms and most layouts are bad,
+    so pack once, look up which paddings would move the contents to a clean
+    layout, and only pack again with those.
     """
     omit = omit or frozenset()
-    data = b""
-    for attempt in range(BUNDLE_LAYOUT_ATTEMPTS):
-        padding = "init" if attempt == 0 else "".join(
-            random.choices("abcdefghijklmnopqrstuvwxyz", k=8 + attempt * 8)
-        )
-
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            # Written first so that retries shift every subsequent file offset.
-            zf.writestr("dummy.txt", padding)
-
-            manifest: Dict[str, dict] = {}
-            written: Dict[str, bool] = {}
-            for index in SCREEN_KEYS:
-                if index in omit:
-                    continue
-                entry = {"State": 0, "ViewParam": [{"Text": ""}]}
-                png = icons.get(index)
-                if png:
-                    # Content-addressed so identical icons are stored once and a
-                    # changed icon always gets a name the firmware hasn't cached.
-                    name = f"icons/{hashlib.sha1(png).hexdigest()[:12]}.png"
-                    if name not in written:
-                        zf.writestr(name, png)
-                        written[name] = True
-                    entry["ViewParam"][0]["Icon"] = name
-                manifest[f"{index % COLUMNS}_{index // COLUMNS}"] = entry
-
-            zf.writestr("manifest.json", json.dumps(manifest, sort_keys=True,
-                                                   separators=(",", ":"), indent=2))
-
-        data = buffer.getvalue()
-        if not any(data[i:i + 1] in (b"\x00", b"\x7c") for i in range(CHUNK_DATA, len(data), PACKET_SIZE)):
+    base = data = _pack(icons, omit, 1)
+    if _clean_layout(base):
+        return base
+    attempts = 0
+    for shift in range(1, PACKET_SIZE):
+        if not _clean_layout(base, shift):
+            continue
+        # The ZIP's own offsets and checksums differ a little, so check again.
+        data = _pack(icons, omit, 1 + shift)
+        if _clean_layout(data):
             return data
+        attempts += 1
+        if attempts >= BUNDLE_LAYOUT_ATTEMPTS:
+            break
 
     logger.warning("No clean bundle layout after %d attempts; sending anyway",
                    BUNDLE_LAYOUT_ATTEMPTS)
@@ -846,6 +871,9 @@ class D200XPlugin:
         self._repress_guard = 0.0                   # seconds, 0 = off
         self._last_press: Dict[int, float] = {}     # key -> monotonic time of its last press
         self._swallowed: set = set()                # keys whose release must be dropped too
+        self._icon_cache: Dict[tuple, bytes] = {}   # see _rendered
+        self._page_deadline: Optional[float] = None  # loop time; set while a page switch comes in
+        self._page_missing: set = set()             # keys not reported yet since it started
         self._background: Optional[bytes] = None    # wide-cell picture under the clock
 
     # -- websocket ---------------------------------------------------------- #
@@ -1092,7 +1120,7 @@ class D200XPlugin:
         if controller is None and position is None:
             self._icons.clear()
             self._raw_icons.clear()
-            self._schedule_flush()
+            self._start_page()
             return
 
         # The dials have no displays of their own.
@@ -1107,18 +1135,30 @@ class D200XPlugin:
         if raw is None:
             self._icons.pop(position, None)
             self._raw_icons.pop(position, None)
-            self._schedule_flush()
+            self._key_changed(position)
             return
 
         try:
-            icon = render_icon(raw, wide=(position == WIDE_KEY), margin=self._key_margin)
+            icon = self._rendered(raw, wide=(position == WIDE_KEY))
         except Exception as exc:
             logger.warning("Could not decode image for key %s: %s", position, exc)
             return
 
         self._raw_icons[position] = raw
         self._icons[position] = icon
-        self._schedule_flush()
+        self._key_changed(position)
+
+    def _rendered(self, raw: bytes, wide: bool) -> bytes:
+        """render_icon, remembering the result: OpenDeck sends a page's pictures
+        two or three times on every switch, and each takes about 10 ms."""
+        key = (hashlib.sha1(raw).digest(), wide, self._key_margin)
+        icon = self._icon_cache.pop(key, None)
+        if icon is None:
+            icon = render_icon(raw, wide=wide, margin=self._key_margin)
+            if len(self._icon_cache) >= ICON_CACHE_SIZE:
+                self._icon_cache.pop(next(iter(self._icon_cache)))  # least recently used
+        self._icon_cache[key] = icon
+        return icon
 
     def _set_key_margin(self, margin: int) -> None:
         """Redraw every key with a new border; OpenDeck won't resend the images."""
@@ -1182,6 +1222,30 @@ class D200XPlugin:
 
     # -- icon bundle flushing ----------------------------------------------- #
 
+    def _start_page(self) -> None:
+        """OpenDeck cleared the deck: hold everything until the new page is in."""
+        self._page_deadline = self._loop.time() + PAGE_TIMEOUT
+        self._page_missing = set(SCREEN_KEYS) - {WIDE_KEY}
+        if self._flush_handle is not None:
+            self._flush_handle.cancel()
+        self._flush_handle = self._loop.call_at(self._page_deadline, self._start_flush)
+
+    def _key_changed(self, position: int) -> None:
+        if self._page_deadline is None:
+            self._schedule_flush()
+            return
+        if position in self._page_missing:
+            # Only a key's first report buys more time, so this can't go on forever.
+            self._page_missing.discard(position)
+            self._page_deadline = self._loop.time() + PAGE_TIMEOUT
+            if self._page_missing:
+                self._flush_handle.cancel()
+                self._flush_handle = self._loop.call_at(self._page_deadline, self._start_flush)
+        if not self._page_missing:
+            self._flush_handle.cancel()
+            self._flush_handle = self._loop.call_at(
+                min(self._loop.time() + PAGE_SETTLE, self._page_deadline), self._start_flush)
+
     def _schedule_flush(self) -> None:
         # A fixed window, not a trailing debounce: restarting the timer on every
         # event starves the deck completely while a plugin updates faster than
@@ -1192,11 +1256,15 @@ class D200XPlugin:
 
     def _start_flush(self) -> None:
         self._flush_handle = None
+        if self._page_deadline is not None:
+            self._page_deadline = None
+            if self._page_missing:
+                logger.info("Page switch: nothing from OpenDeck for keys %s", sorted(self._page_missing))
         if self._flush_task is None or self._flush_task.done():
             self._flush_task = self._loop.create_task(self._flush())
         else:
             # A bundle is already on its way out; queue another pass after it.
-            self._schedule_flush()
+            self._flush_handle = self._loop.call_later(FLUSH_RETRY, self._start_flush)
 
     async def _flush(self) -> None:
         if not self._registered:
@@ -1204,6 +1272,8 @@ class D200XPlugin:
         wait = MIN_BUNDLE_INTERVAL - (time.monotonic() - self._last_bundle)
         if wait > 0:
             await asyncio.sleep(wait)
+        if self._page_deadline is not None:
+            return  # the deck was cleared meanwhile; the new page has its own flush
 
         icons = {index: self._icons.get(index, self._blank) for index in SCREEN_KEYS}
 

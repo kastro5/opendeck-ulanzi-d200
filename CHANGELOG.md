@@ -2,6 +2,15 @@
 
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Faster page switches.** The new page is sent as soon as OpenDeck has
+  reported all of its keys, in one go and without a black page before it. Icons
+  that were already drawn are reused, and packing a bundle no longer tries
+  layouts at random. On a D200X the typical switch went from 0.84 s to 0.50 s.
+
 ## 1.5.0 — 2026-12-28
 
 ### Added

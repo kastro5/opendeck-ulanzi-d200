@@ -7,13 +7,16 @@ behaves (blinking, resets, the wide screen) still has to be seen on one.
 import asyncio
 import io
 import json
+import random
 import re
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
+from base64 import b64encode
 from pathlib import Path
 from unittest import mock
 
@@ -229,6 +232,87 @@ class DeltaBundles(unittest.TestCase):
                 cells.append([len(json.loads(zipfile.ZipFile(io.BytesIO(b)).read("manifest.json"))) for b in sent])
             return cells
         self.assertEqual(asyncio.run(run()), [[13], [], [1]])
+
+
+class Packing(unittest.TestCase):
+    def test_layouts_of_full_pages_are_clean(self):
+        rng = random.Random(1)
+        for size in (300, 5000, 17000, 21000):
+            for _ in range(10):
+                icons = {i: rng.randbytes(size) for i in plugin.SCREEN_KEYS}
+                with mock.patch.object(plugin, "_pack", wraps=plugin._pack) as pack:
+                    data = plugin.build_bundle(icons)
+                self.assertFalse(set(data[plugin.CHUNK_DATA::plugin.PACKET_SIZE]) & {0x00, 0x7C})
+                self.assertLess(pack.call_count, 10)
+                with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+                    self.assertIsNone(bundle.testzip())
+
+
+class PageSwitches(unittest.TestCase):
+    def bundles(self, steps):
+        """(seconds, cells, black cells) of every bundle sent for (delay, key, colour) steps."""
+        async def run():
+            deck = plugin.D200XPlugin(1, "test", "registerPlugin")
+            deck._loop, deck._blank = asyncio.get_running_loop(), plugin.blank_icon()
+            deck._hid, deck._wide_blanked, deck._registered = mock.Mock(), True, True
+            for key in range(13):
+                deck._icons[key] = plugin.render_icon(picture("green"), wide=False)
+            await deck._flush()
+            deck._last_bundle, start, sent = 0.0, time.monotonic(), []
+
+            def submit(kind, *args):
+                if kind == "bundle":
+                    with zipfile.ZipFile(io.BytesIO(args[0])) as bundle:
+                        cells = json.loads(bundle.read("manifest.json")).values()
+                        black = [c for c in cells if bundle.read(c["ViewParam"][0]["Icon"]) == deck._blank]
+                    sent.append((time.monotonic() - start, len(cells), len(black)))
+            deck._hid.submit.side_effect = submit
+            for delay, key, colour in steps:
+                await asyncio.sleep(delay)
+                message = {"event": "setImage"}
+                if key is not None:
+                    message.update(controller="Keypad", position=key)
+                if colour:
+                    message["image"] = "data:image/png;base64," + b64encode(picture(colour)).decode()
+                deck._on_set_image(message)
+            await asyncio.sleep(1.0)
+            return sent
+        return asyncio.run(run())
+
+    def test_page_goes_out_once_and_without_a_black_one_before_it(self):
+        # A live key was just updated, so a flush is already due when the page is cleared.
+        steps = [(0, 3, "red"), (0.25, None, None)]
+        steps += [(0.2 if key == 0 else 0.01, key, "blue") for key in range(13)]
+        (when, cells, black), = self.bundles(steps)
+        self.assertEqual((cells, black), (13, 0))
+        self.assertLess(when, 1.0)
+
+    def test_empty_keys_reported_first_do_not_send_a_black_page(self):
+        steps = [(0, None, None)] + [(0.01, key, None) for key in range(8, 13)]
+        steps += [(0.15 if key == 0 else 0.01, key, "blue") for key in range(8)]
+        (_, cells, black), = self.bundles(steps)
+        self.assertEqual((cells, black), (13, 5))
+
+    def test_page_with_a_key_that_is_never_reported_still_goes_out(self):
+        with self.assertLogs(plugin.logger, "INFO") as logs:
+            (when, cells, black), = self.bundles([(0, None, None)] + [(0.01, key, "blue") for key in range(12)])
+        self.assertEqual((cells, black), (13, 1))
+        self.assertLess(when, plugin.PAGE_TIMEOUT + 0.3)
+        self.assertIn("nothing from OpenDeck for keys [12]", "\n".join(logs.output))
+
+    def test_empty_page_is_cleared(self):
+        (when, cells, black), = self.bundles([(0, None, None)])
+        self.assertEqual((cells, black), (13, 13))
+        self.assertGreaterEqual(when, plugin.PAGE_TIMEOUT - 0.05)
+
+    def test_repeated_pictures_are_rendered_once(self):
+        deck = plugin.D200XPlugin(1, "test", "registerPlugin")
+        with mock.patch.object(plugin, "render_icon", wraps=plugin.render_icon) as render:
+            first = deck._rendered(picture("red"), False)
+            self.assertIs(deck._rendered(picture("red"), False), first)
+            deck._key_margin = 8
+            self.assertNotEqual(deck._rendered(picture("red"), False), first)
+        self.assertEqual(render.call_count, 2)
 
 
 class DoublePresses(unittest.TestCase):

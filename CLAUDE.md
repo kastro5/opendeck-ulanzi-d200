@@ -92,7 +92,15 @@ a transfer carries 1016 data bytes, the rest are raw 1024-byte chunks.
 
 The firmware cannot take per-key images — only the whole ZIP bundle — and it
 mis-parses a bundle when a `0x00` or `0x7c` byte lands on a 1024-byte packet
-boundary, hence the `dummy.txt` re-padding retry loop in `build_bundle`.
+boundary, hence the `dummy.txt` padding in `build_bundle`. Over 90% of the
+layouts of a full page are bad and packing one takes over 10 ms, so the padding
+is looked up in the packed bytes rather than found by packing again and again.
+
+A page switch arrives as one `setImage` without controller and position (clear
+everything), 0.1-0.2 s of nothing, then one `setImage` for every key within
+about 0.1 s, empty keys included (no image) and several keys twice. `_start_page`
+holds the flush until every key was reported; flushing in between sends a black page and makes the real one wait for
+`MIN_BUNDLE_INTERVAL`.
 
 ## Install / test loop
 

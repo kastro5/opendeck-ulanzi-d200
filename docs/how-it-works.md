@@ -14,7 +14,8 @@ So the plugin:
 
 1. scales each image to 196×196 and caches it;
 2. collects the updates of 0.35 s into one bundle and sends at most one bundle
-   every 0.5 s (`D200X_MIN_INTERVAL` overrides it);
+   every 0.5 s (`D200X_MIN_INTERVAL` overrides it). After a page switch it sends
+   the new page as soon as its images are in;
 3. puts only the keys whose icon changed into the bundle: a key named in the
    bundle is repainted, one left out keeps its picture, so a live key doesn't
    make the others blink;

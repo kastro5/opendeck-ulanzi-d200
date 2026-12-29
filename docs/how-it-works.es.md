@@ -14,7 +14,8 @@ bytes. Así que el plugin:
 
 1. escala cada imagen a 196×196 y la guarda en caché;
 2. junta los cambios de 0,35 s en un solo paquete y envía como mucho un paquete
-   cada 0,5 s (`D200X_MIN_INTERVAL` lo cambia);
+   cada 0,5 s (`D200X_MIN_INTERVAL` lo cambia). Tras un cambio de página envía la
+   nueva en cuanto han llegado sus imágenes;
 3. mete en el paquete solo las teclas cuyo icono ha cambiado: una tecla nombrada
    en el paquete se redibuja y una que se queda fuera conserva su imagen, así que
    una tecla en vivo no hace parpadear a las demás;
